@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/yourwayai/Pit-Viper/internal/server/api"
 	"github.com/yourwayai/Pit-Viper/internal/server/config"
+	"github.com/yourwayai/Pit-Viper/internal/server/crypto"
+	"github.com/yourwayai/Pit-Viper/internal/server/storage"
 	"github.com/yourwayai/Pit-Viper/web"
 )
 
@@ -29,6 +32,23 @@ func main() {
 		log.Fatalf("unsafe data directory %s: %v", cfg.DataDir, err)
 	}
 
+	if _, err := crypto.LoadOrCreateMasterKey(cfg.MasterKeyHex, filepath.Join(cfg.DataDir, ".master_key")); err != nil {
+		log.Fatalf("init master key: %v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	store, err := storage.Open(ctx, filepath.Join(cfg.DataDir, "pit-viper.db"), storage.Options{})
+	if err != nil {
+		log.Fatalf("open sqlite store: %v", err)
+	}
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			log.Printf("close sqlite store error: %v", closeErr)
+		}
+	}()
+
 	webFS, err := web.DistFS()
 	if err != nil {
 		log.Fatalf("load embedded web assets: %v", err)
@@ -44,9 +64,6 @@ func main() {
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		log.Printf("pit-viper-server (%s, %s) listening on %s", version, commit, cfg.ListenAddr)

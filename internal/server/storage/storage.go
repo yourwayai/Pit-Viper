@@ -1,7 +1,8 @@
-// Package storage defines the SQLite WAL schema, tiered retention DDL, and single-writer batching contracts.
+// Package storage defines the SQLite WAL schema, single-writer batching engine,
+// tiered downsampling, monthly traffic billing, and VACUUM INTO hot backups.
 package storage
 
-// Pragmas lists the mandatory SQLite connection PRAGMA statements.
+// Pragmas lists the SQLite connection PRAGMA settings applied by Store.
 var Pragmas = []string{
 	"PRAGMA journal_mode = WAL;",
 	"PRAGMA synchronous = NORMAL;",
@@ -9,7 +10,7 @@ var Pragmas = []string{
 	"PRAGMA busy_timeout = 5000;",
 }
 
-// SchemaDDL contains the M0 core tables using STRICT and WITHOUT ROWID where appropriate.
+// SchemaDDL contains the core tables using STRICT and WITHOUT ROWID where appropriate.
 const SchemaDDL = `
 CREATE TABLE IF NOT EXISTS users (
 	id TEXT PRIMARY KEY,
@@ -64,6 +65,19 @@ CREATE TABLE IF NOT EXISTS metrics_raw (
 	net_rx_rate REAL NOT NULL DEFAULT 0,
 	net_tx_rate REAL NOT NULL DEFAULT 0,
 	PRIMARY KEY (node_id, ts)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS container_metrics_raw (
+	node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+	container_id TEXT NOT NULL,
+	ts INTEGER NOT NULL,
+	container_name TEXT NOT NULL,
+	state TEXT NOT NULL,
+	cpu_pct REAL NOT NULL,
+	mem_pct REAL NOT NULL,
+	net_rx_rate REAL NOT NULL DEFAULT 0,
+	net_tx_rate REAL NOT NULL DEFAULT 0,
+	PRIMARY KEY (node_id, container_id, ts)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS metrics_15m (

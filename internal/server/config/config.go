@@ -11,8 +11,9 @@ var ErrUnsafeNetworkStorage = errors.New("sqlite data directory must not reside 
 
 // Config holds server startup configuration.
 type Config struct {
-	ListenAddr string
-	DataDir    string
+	ListenAddr   string
+	DataDir      string
+	MasterKeyHex string
 }
 
 // LoadFromEnv loads server configuration from environment variables with secure defaults.
@@ -26,7 +27,8 @@ func LoadFromEnv() Config {
 		dataDir = "./data"
 	}
 	return Config{
-		ListenAddr: listen,
-		DataDir:    dataDir,
+		ListenAddr:   listen,
+		DataDir:      dataDir,
+		MasterKeyHex: os.Getenv("PITVIPER_MASTER_KEY"),
 	}
 }
