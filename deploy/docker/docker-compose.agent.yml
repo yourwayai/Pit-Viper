@@ -1,0 +1,54 @@
+services:
+  docker-socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    container_name: pit-viper-socket-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    environment:
+      - CONTAINERS=1
+      - INFO=1
+      - POST=0
+      - EXEC=0
+      - IMAGES=0
+      - NETWORKS=0
+      - VOLUMES=0
+      - SYSTEM=0
+      - ALLOW_START=0
+      - ALLOW_STOP=0
+      - ALLOW_RESTARTS=0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - socket_internal
+
+  pit-viper-agent:
+    image: ghcr.io/yourwayai/pit-viper-agent:latest
+    container_name: pit-viper-agent
+    restart: unless-stopped
+    depends_on:
+      - docker-socket-proxy
+    user: "65532:65532"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 64m
+    environment:
+      - PITVIPER_SERVER_URL=${PITVIPER_SERVER_URL}
+      - PITVIPER_NODE_ID=${PITVIPER_NODE_ID}
+      - PITVIPER_AGENT_SECRET=${PITVIPER_AGENT_SECRET}
+      - DOCKER_HOST=tcp://docker-socket-proxy:2375
+    networks:
+      - socket_internal
+      - outbound
+
+networks:
+  socket_internal:
+    internal: true
+  outbound:
+    driver: bridge

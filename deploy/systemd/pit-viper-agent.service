@@ -1,0 +1,36 @@
+[Unit]
+Description=Pit-Viper Read-Only Monitoring Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pit-viper-agent
+Group=pit-viper-agent
+EnvironmentFile=/etc/pit-viper/agent.env
+Environment=GOMEMLIMIT=10MiB
+ExecStart=/usr/local/bin/pit-viper-agent
+Restart=always
+RestartSec=5s
+
+# Resource guardrails for 256 MB starter VPS
+MemoryHigh=12M
+MemoryMax=20M
+OOMScoreAdjust=500
+
+# Minimal-privilege sandbox
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

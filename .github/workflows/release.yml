@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.24"
+  NODE_VERSION: "22"
+  AGENT_LITE_MAX_BYTES: "6291456"
+
+jobs:
+  verify:
+    name: Pre-Release Security & Test Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Frontend Assets
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Read-Only Security Scan
+        run: bash scripts/check-agent-readonly.sh
+
+      - name: Run Tests with Race Detector
+        run: go test -race -count=1 ./...
+
+      - name: Enforce pit-viper-agent-lite Size Gate
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -tags lite,netgo -trimpath -ldflags="-s -w" \
+            -o /tmp/pit-viper-agent-lite ./cmd/agent
+          SIZE_BYTES=$(stat -c%s /tmp/pit-viper-agent-lite)
+          if [ "$SIZE_BYTES" -gt "$AGENT_LITE_MAX_BYTES" ]; then
+            echo "::error::pit-viper-agent-lite size ${SIZE_BYTES} bytes exceeded limit ${AGENT_LITE_MAX_BYTES}"
+            exit 1
+          fi
+
+  release:
+    name: GoReleaser v2 Publish
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # 创建 GitHub Release 与上传构建产物
+      packages: write   # 推送多架构镜像至 GHCR
+    steps:
+      - name: Checkout (Full History for Changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Setup Node.js (Required by GoReleaser before.hooks)
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run GoReleaser v2
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}

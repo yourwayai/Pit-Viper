@@ -1,0 +1,82 @@
+// Package aggregator computes avg and max host metric summaries over reporting windows.
+package aggregator
+
+import "github.com/yourwayai/Pit-Viper/internal/agent/collector"
+
+// WindowSummary holds the aggregated avg and max metrics for a reporting interval.
+type WindowSummary struct {
+	SampleCount int     `json:"sample_count"`
+	CPUAvgPct   float64 `json:"cpu_avg_pct"`
+	CPUMaxPct   float64 `json:"cpu_max_pct"`
+	MemAvgPct   float64 `json:"mem_avg_pct"`
+	MemMaxPct   float64 `json:"mem_max_pct"`
+	DiskAvgPct  float64 `json:"disk_avg_pct"`
+	DiskMaxPct  float64 `json:"disk_max_pct"`
+	Load1Avg    float64 `json:"load1_avg"`
+	Load1Max    float64 `json:"load1_max"`
+	NetRxBytes  uint64  `json:"net_rx_bytes"`
+	NetTxBytes  uint64  `json:"net_tx_bytes"`
+}
+
+// WindowAggregator accumulates 1-second samples into a 30-second (or configured) summary.
+type WindowAggregator struct {
+	count      int
+	cpuSum     float64
+	cpuMax     float64
+	memSum     float64
+	memMax     float64
+	diskSum    float64
+	diskMax    float64
+	loadSum    float64
+	loadMax    float64
+	lastNetRx  uint64
+	lastNetTx  uint64
+}
+
+// Add records one 1-second sample into the current window.
+func (a *WindowAggregator) Add(s collector.HostSample) {
+	a.count++
+	a.cpuSum += s.CPUPct
+	a.memSum += s.MemPct
+	a.diskSum += s.DiskPct
+	a.loadSum += s.Load1
+
+	if a.count == 1 || s.CPUPct > a.cpuMax {
+		a.cpuMax = s.CPUPct
+	}
+	if a.count == 1 || s.MemPct > a.memMax {
+		a.memMax = s.MemPct
+	}
+	if a.count == 1 || s.DiskPct > a.diskMax {
+		a.diskMax = s.DiskPct
+	}
+	if a.count == 1 || s.Load1 > a.loadMax {
+		a.loadMax = s.Load1
+	}
+
+	a.lastNetRx = s.NetRxBytes
+	a.lastNetTx = s.NetTxBytes
+}
+
+// Flush returns the aggregated window summary and resets internal state.
+func (a *WindowAggregator) Flush() (WindowSummary, bool) {
+	if a.count == 0 {
+		return WindowSummary{}, false
+	}
+	n := float64(a.count)
+	out := WindowSummary{
+		SampleCount: a.count,
+		CPUAvgPct:   a.cpuSum / n,
+		CPUMaxPct:   a.cpuMax,
+		MemAvgPct:   a.memSum / n,
+		MemMaxPct:   a.memMax,
+		DiskAvgPct:  a.diskSum / n,
+		DiskMaxPct:  a.diskMax,
+		Load1Avg:    a.loadSum / n,
+		Load1Max:    a.loadMax,
+		NetRxBytes:  a.lastNetRx,
+		NetTxBytes:  a.lastNetTx,
+	}
+	*a = WindowAggregator{}
+	return out, true
+}

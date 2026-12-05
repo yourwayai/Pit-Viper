@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.24"
+  NODE_VERSION: "22"
+  # pit-viper-agent-lite linux/amd64 静态二进制体积上限（6 MiB）
+  AGENT_LITE_MAX_BYTES: "6291456"
+
+jobs:
+  test:
+    name: Test (Race + Embed Build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Frontend Assets for embed.FS
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Unit & Integration Tests with Race Detector
+        run: go test -race -count=1 -v ./...
+
+      - name: Verify Static Server & Standard Agent Compilation
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/pit-viper-server ./cmd/server
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/pit-viper-agent ./cmd/agent
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Setup Node.js (Placeholder dist for embed check)
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Frontend Assets
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+
+  agent-gates:
+    name: Agent Read-Only & Size Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Check Agent Read-Only Security Boundary
+        run: bash scripts/check-agent-readonly.sh
+
+      - name: Build pit-viper-agent-lite & Enforce Size Budget
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -tags lite,netgo \
+            -trimpath \
+            -ldflags="-s -w" \
+            -o dist/pit-viper-agent-lite \
+            ./cmd/agent
+
+          SIZE_BYTES=$(stat -c%s dist/pit-viper-agent-lite)
+          SIZE_MIB=$(awk "BEGIN {printf \"%.2f\", $SIZE_BYTES / 1048576}")
+          MAX_MIB=$(awk "BEGIN {printf \"%.2f\", $AGENT_LITE_MAX_BYTES / 1048576}")
+
+          echo "pit-viper-agent-lite size: ${SIZE_BYTES} bytes (${SIZE_MIB} MiB), limit: ${MAX_MIB} MiB"
+          echo "### pit-viper-agent-lite 体积门禁" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 实测体积：**${SIZE_MIB} MiB**（\`${SIZE_BYTES}\` bytes）" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 允许上限：**${MAX_MIB} MiB**（\`${AGENT_LITE_MAX_BYTES}\` bytes）" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$SIZE_BYTES" -gt "$AGENT_LITE_MAX_BYTES" ]; then
+            echo "::error::pit-viper-agent-lite (${SIZE_MIB} MiB) exceeded limit (${MAX_MIB} MiB)"
+            exit 1
+          fi
+
+  goreleaser-check:
+    name: GoReleaser v2 Config Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate .goreleaser.yaml
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: check

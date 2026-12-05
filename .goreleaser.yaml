@@ -1,0 +1,172 @@
+version: 2
+
+project_name: pit-viper
+
+before:
+  hooks:
+    - npm --prefix web ci
+    - npm --prefix web run build
+
+builds:
+  - id: server
+    main: ./cmd/server
+    binary: pit-viper-server
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .ShortCommit }}
+    goos:
+      - linux
+      - darwin
+      - windows
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+      - arm
+    goarm:
+      - "7"
+    ignore:
+      - goos: darwin
+        goarch: arm
+      - goos: windows
+        goarch: arm
+      - goos: freebsd
+        goarch: arm
+
+  - id: agent
+    main: ./cmd/agent
+    binary: pit-viper-agent
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .ShortCommit }}
+    goos:
+      - linux
+      - darwin
+      - windows
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+      - arm
+    goarm:
+      - "7"
+    ignore:
+      - goos: darwin
+        goarch: arm
+      - goos: windows
+        goarch: arm
+      - goos: freebsd
+        goarch: arm
+
+  - id: agent-lite
+    main: ./cmd/agent
+    binary: pit-viper-agent-lite
+    env:
+      - CGO_ENABLED=0
+    tags:
+      - lite
+      - netgo
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .ShortCommit }}
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+      - arm
+    goarm:
+      - "7"
+
+archives:
+  - id: server
+    ids:
+      - server
+    name_template: "pit-viper-server_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+  - id: agent
+    ids:
+      - agent
+    name_template: "pit-viper-agent_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+  - id: agent-lite
+    ids:
+      - agent-lite
+    name_template: "pit-viper-agent-lite_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    formats:
+      - tar.gz
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+dockers_v2:
+  - id: server
+    ids:
+      - server
+    dockerfile: deploy/docker/Dockerfile.server
+    images:
+      - "ghcr.io/{{ if .Env.GITHUB_REPOSITORY_OWNER }}{{ tolower .Env.GITHUB_REPOSITORY_OWNER }}{{ else }}yourwayai{{ end }}/pit-viper-server"
+    tags:
+      - "{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+      - linux/arm/v7
+    labels:
+      org.opencontainers.image.title: pit-viper-server
+      org.opencontainers.image.description: Pit-Viper central monitoring server
+      org.opencontainers.image.source: https://github.com/yourwayai/Pit-Viper
+      org.opencontainers.image.licenses: MIT
+
+  - id: agent
+    ids:
+      - agent
+    dockerfile: deploy/docker/Dockerfile.agent
+    images:
+      - "ghcr.io/{{ if .Env.GITHUB_REPOSITORY_OWNER }}{{ tolower .Env.GITHUB_REPOSITORY_OWNER }}{{ else }}yourwayai{{ end }}/pit-viper-agent"
+    tags:
+      - "{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+      - linux/arm/v7
+    labels:
+      org.opencontainers.image.title: pit-viper-agent
+      org.opencontainers.image.description: Pit-Viper read-only monitoring agent
+      org.opencontainers.image.source: https://github.com/yourwayai/Pit-Viper
+      org.opencontainers.image.licenses: MIT

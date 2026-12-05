@@ -1,0 +1,24 @@
+services:
+  pit-viper-server:
+    image: ghcr.io/yourwayai/pit-viper-server:latest
+    container_name: pit-viper-server
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      - PITVIPER_LISTEN=:8080
+      - PITVIPER_DATA_DIR=/var/lib/pit-viper
+    volumes:
+      # Always mount on local disk; never place SQLite WAL files on NFS/SMB.
+      - pit_viper_data:/var/lib/pit-viper
+
+volumes:
+  pit_viper_data:

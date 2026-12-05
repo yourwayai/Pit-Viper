@@ -1,0 +1,41 @@
+# Binaries & build artifacts
+/dist/
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+pit-viper-server
+pit-viper-agent
+pit-viper-agent-lite
+
+# Frontend build & dependencies
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+
+# Local data & SQLite WAL files
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Environment & secrets
+.env
+.env.*
+*.env
+!.env.example
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
