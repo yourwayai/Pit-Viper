@@ -43,9 +43,10 @@ button:hover { border-color: var(--blue); }
 button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
 button.danger { color: var(--red); }
 
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
 .card {
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+  min-width: 0; overflow: hidden;
 }
 .card.clickable { cursor: pointer; }
 .card.clickable:hover { border-color: var(--blue); }
@@ -58,8 +59,8 @@ button.danger { color: var(--red); }
 .badge.online { background: rgba(46, 164, 79, 0.16); color: #56d364; }
 .badge.offline { background: rgba(248, 81, 73, 0.16); color: #ff7b72; }
 
-.metrics-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
-.metric-box { background: var(--panel-alt); border-radius: 8px; padding: 8px; }
+.metrics-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.metric-box { background: var(--panel-alt); border-radius: 8px; padding: 10px; min-width: 0; }
 .metric-label { font-size: 0.72rem; color: var(--muted); }
 .metric-val { font-size: 0.95rem; font-weight: 600; }
 .metric-sub { font-size: 0.68rem; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
