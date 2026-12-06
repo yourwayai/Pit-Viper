@@ -134,6 +134,7 @@ func (s *server) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 		err := s.opts.Store.SubmitMetric(r.Context(), storage.MetricPoint{
 			NodeID:         node.ID,
 			TS:             reportTS,
+			OSInfo:         report.OSInfo,
 			CPUCores:       report.CPUCores,
 			CPUAvgPct:      report.CPUAvgPct,
 			CPUMaxPct:      report.CPUMaxPct,

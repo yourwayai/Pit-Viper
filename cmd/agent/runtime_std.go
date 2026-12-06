@@ -20,6 +20,7 @@ func sendSummary(ctx context.Context, client *transport.Client, now time.Time, s
 	payloadBytes, err := json.Marshal(protocol.MetricReportPayload{
 		TS:              now.Unix(),
 		SampleCount:     summary.SampleCount,
+		OSInfo:          summary.OSInfo,
 		CPUCores:        summary.CPUCores,
 		CPUAvgPct:       summary.CPUAvgPct,
 		CPUMaxPct:       summary.CPUMaxPct,

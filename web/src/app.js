@@ -63,9 +63,23 @@ function fmtUptime(sec) {
 }
 
 function coreColor(pct) {
-  if (pct >= 80) return "var(--red)";
-  if (pct >= 50) return "var(--amber)";
+  if (pct >= 85) return "var(--red)";
+  if (pct >= 60) return "var(--amber)";
   return "var(--green)";
+}
+
+function renderProgressRow(label, pct, rightExtra, subText) {
+  const safePct = pct == null || Number.isNaN(Number(pct)) ? 0 : Math.min(100, Math.max(0, Number(pct)));
+  return `
+    <div class="prog-row">
+      <div class="prog-head">
+        <span class="kv-label">${escapeHTML(label)}</span>
+        <span class="kv-val mono">${rightExtra ? `<span class="small" style="margin-right:6px;">${escapeHTML(rightExtra)}</span>` : ""}<strong>${fmtPct(pct)}</strong></span>
+      </div>
+      <div class="prog-track"><div class="prog-fill" style="width:${safePct}%;background:${coreColor(safePct)}"></div></div>
+      ${subText ? `<div class="prog-sub mono">${escapeHTML(subText)}</div>` : ""}
+    </div>
+  `;
 }
 
 function escapeHTML(str) {
@@ -239,43 +253,42 @@ function renderAdminView() {
 
   const cards = state.nodes.map((n) => {
     const m = n.latest_metric;
-    const totalUsed = (n.used_rx_bytes || 0) + (n.used_tx_bytes || 0);
-    const quotaText = n.traffic_quota_bytes > 0
-      ? `${fmtBytes(totalUsed)} / ${fmtBytes(n.traffic_quota_bytes)} (${fmtPct(n.traffic_used_pct)})`
-      : `${fmtBytes(totalUsed)} (Reset day ${n.billing_reset_day})`;
-    const barPct = n.traffic_used_pct != null ? Math.min(100, n.traffic_used_pct) : 0;
-
-    const memUsedText = (m && n.mem_total_bytes > 0)
-      ? `${fmtBytes((m.mem_avg_pct / 100) * n.mem_total_bytes)} / ${fmtBytes(n.mem_total_bytes)}`
-      : (m ? `peak ${fmtPct(m.mem_max_pct)}` : "--");
-    const diskUsedText = (m && n.disk_total_bytes > 0)
-      ? `${fmtBytes((m.disk_avg_pct / 100) * n.disk_total_bytes)} / ${fmtBytes(n.disk_total_bytes)}`
-      : (m ? `peak ${fmtPct(m.disk_max_pct)}` : "--");
-    const cpuSubText = m ? `peak ${fmtPct(m.cpu_max_pct)}` : "--";
-    const loadSubText = n.cpu_cores > 0 ? `${n.cpu_cores} vCPU` : "--";
+    const d = m?.detail || {};
+    const memSub = (m && n.mem_total_bytes > 0)
+      ? `(${fmtBytes((m.mem_avg_pct / 100) * n.mem_total_bytes)} / ${fmtBytes(n.mem_total_bytes)})`
+      : "";
+    const diskSub = (m && n.disk_total_bytes > 0)
+      ? `(${fmtBytes((m.disk_avg_pct / 100) * n.disk_total_bytes)} / ${fmtBytes(n.disk_total_bytes)})`
+      : "";
+    const osText = n.os_info
+      ? (n.cpu_cores > 0 ? `${n.os_info} · ${n.cpu_cores}C` : n.os_info)
+      : (n.cpu_cores > 0 ? `${n.cpu_cores} vCPU` : "--");
+    const cpuExtra = m ? `peak ${fmtPct(m.cpu_max_pct)}` : "";
+    const trafficText = n.traffic_quota_bytes > 0
+      ? `↑ ${fmtBytes(n.used_tx_bytes || 0)}  ↓ ${fmtBytes(n.used_rx_bytes || 0)} (${fmtPct(n.traffic_used_pct)} of ${fmtBytes(n.traffic_quota_bytes)})`
+      : `↑ ${fmtBytes(n.used_tx_bytes || 0)}  ↓ ${fmtBytes(n.used_rx_bytes || 0)}`;
+    const netText = `↑ ${fmtBytes(m?.net_tx_rate || 0)}/s  ↓ ${fmtBytes(m?.net_rx_rate || 0)}/s`;
     const selectedCls = state.selectedNodeId === n.id ? "selected" : "";
 
     return `
       <div class="card clickable ${selectedCls}" data-node-id="${escapeHTML(n.id)}">
         <div class="card-head">
-          <div>
-            <div class="node-title">${escapeHTML(n.name)}</div>
-            <div class="small">${escapeHTML(n.id)} ${n.public_enabled ? `· Public: ${escapeHTML(n.public_alias || n.name)}` : ""}</div>
+          <div class="node-title-wrap">
+            ${n.public_region ? `<span class="region-pill">${escapeHTML(n.public_region)}</span>` : ""}
+            <span class="node-title">${escapeHTML(n.name)}</span>
           </div>
-          <span class="badge ${n.online ? "online" : "offline"}">${n.online ? "Online" : "Offline"}</span>
+          <div class="head-right">
+            <span class="badge ${n.online ? "online" : "offline"}">${n.online ? "Online" : "Offline"}</span>
+            <button class="icon-btn btn-del" title="Delete node" data-del-id="${escapeHTML(n.id)}">✕</button>
+          </div>
         </div>
-        <div class="metrics-row">
-          <div class="metric-box"><div class="metric-label">CPU</div><div class="metric-val">${fmtPct(m?.cpu_avg_pct)}</div><div class="metric-sub">${cpuSubText}</div></div>
-          <div class="metric-box"><div class="metric-label">Mem</div><div class="metric-val">${fmtPct(m?.mem_avg_pct)}</div><div class="metric-sub">${memUsedText}</div></div>
-          <div class="metric-box"><div class="metric-label">Disk</div><div class="metric-val">${fmtPct(m?.disk_avg_pct)}</div><div class="metric-sub">${diskUsedText}</div></div>
-          <div class="metric-box"><div class="metric-label">Load1</div><div class="metric-val">${fmtNum(m?.load1_avg, 2)}</div><div class="metric-sub">${loadSubText}</div></div>
-        </div>
-        <div class="small">Net: ↓ ${fmtBytes(m?.net_rx_rate || 0)}/s · ↑ ${fmtBytes(m?.net_tx_rate || 0)}/s</div>
-        <div class="small" style="margin-top:6px;">Traffic: ${quotaText}</div>
-        ${n.traffic_quota_bytes > 0 ? `<div class="bar-wrap"><div class="bar-fill" style="width:${barPct}%"></div></div>` : ""}
-        <div class="row-end">
-          <button class="danger btn-del" data-del-id="${escapeHTML(n.id)}">Delete</button>
-        </div>
+        <div class="kv-row"><span class="kv-label">OS</span><span class="kv-val mono">${escapeHTML(osText)}</span></div>
+        ${renderProgressRow("CPU", m?.cpu_avg_pct, cpuExtra, "")}
+        ${renderProgressRow("Memory", m?.mem_avg_pct, "", memSub)}
+        ${renderProgressRow("Disk", m?.disk_avg_pct, "", diskSub)}
+        <div class="kv-row" style="margin-top:10px;"><span class="kv-label">Traffic</span><span class="kv-val mono">${escapeHTML(trafficText)}</span></div>
+        <div class="kv-row"><span class="kv-label">Network</span><span class="kv-val mono">${escapeHTML(netText)}</span></div>
+        <div class="kv-row" style="margin-bottom:0;"><span class="kv-label">Uptime</span><span class="kv-val mono">${escapeHTML(fmtUptime(d.uptime_sec))}</span></div>
       </div>
     `;
   }).join("");
@@ -471,18 +484,17 @@ function renderPublicView() {
   const cards = (pub.nodes || []).map((n) => `
     <div class="card">
       <div class="card-head">
-        <div>
-          <div class="node-title">${escapeHTML(n.alias)}</div>
-          <div class="small">${escapeHTML(n.region || "Global")}</div>
+        <div class="node-title-wrap">
+          <span class="region-pill">${escapeHTML(n.region || "Global")}</span>
+          <span class="node-title">${escapeHTML(n.alias)}</span>
         </div>
         <span class="badge ${n.online ? "online" : "offline"}">${n.online ? "Online" : "Offline"}</span>
       </div>
-      <div class="metrics-row">
-        <div class="metric-box"><div class="metric-label">CPU</div><div class="metric-val">${fmtPct(n.cpu_pct)}</div></div>
-        <div class="metric-box"><div class="metric-label">Mem</div><div class="metric-val">${fmtPct(n.mem_pct)}</div></div>
-        <div class="metric-box"><div class="metric-label">Disk</div><div class="metric-val">${fmtPct(n.disk_pct)}</div></div>
-        <div class="metric-box"><div class="metric-label">Quota</div><div class="metric-val">${fmtPct(n.traffic_used_pct)}</div></div>
-      </div>
+      ${renderProgressRow("CPU", n.cpu_pct, "", "")}
+      ${renderProgressRow("Memory", n.mem_pct, "", "")}
+      ${renderProgressRow("Disk", n.disk_pct, "", "")}
+      ${n.traffic_used_pct != null ? renderProgressRow("Traffic Quota", n.traffic_used_pct, "", "") : ""}
+      <div class="kv-row" style="margin-bottom:0;margin-top:8px;"><span class="kv-label">24h Uptime</span><span class="kv-val mono">${fmtPct(n.uptime_24h_pct)}</span></div>
     </div>
   `).join("");
 

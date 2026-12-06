@@ -112,6 +112,19 @@ func (c *Client) encodeMetricEnvelope(ts int64, s aggregator.WindowSummary) {
 	b.Write(strconv.AppendInt(nil, ts, 10))
 	b.WriteString(`,"sample_count":`)
 	b.Write(strconv.AppendInt(nil, int64(s.SampleCount), 10))
+	if s.OSInfo != "" {
+		b.WriteString(`,"os_info":"`)
+		for i := 0; i < len(s.OSInfo); i++ {
+			ch := s.OSInfo[i]
+			if ch == '"' || ch == '\\' {
+				b.WriteByte('\\')
+			}
+			if ch >= 0x20 {
+				b.WriteByte(ch)
+			}
+		}
+		b.WriteByte('"')
+	}
 	b.WriteString(`,"cpu_cores":`)
 	b.Write(strconv.AppendInt(nil, int64(s.CPUCores), 10))
 	appendFloatField(b, `,"cpu_avg_pct":`, s.CPUAvgPct)

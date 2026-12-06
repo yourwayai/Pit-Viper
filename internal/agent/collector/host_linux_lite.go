@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -13,6 +14,8 @@ import (
 // LinuxHostCollector reads Linux /proc and statfs directly with a reusable 8 KiB buffer.
 type LinuxHostCollector struct {
 	buf           [8192]byte
+	osInfo        string
+	osChecked     bool
 	hasPrev       bool
 	prevCPU       CPUTimes
 	prevCoreCPUs  []CPUTimes
@@ -36,6 +39,18 @@ func (c *LinuxHostCollector) Sample(ctx context.Context) (HostSample, error) {
 
 	now := time.Now()
 	out := HostSample{TS: now}
+
+	if !c.osChecked {
+		c.osChecked = true
+		distro := "Linux"
+		if data, err := c.readProcFile("/etc/os-release"); err == nil {
+			if name := ParseOSReleaseName(data); name != "" {
+				distro = name
+			}
+		}
+		c.osInfo = distro + " / " + runtime.GOARCH
+	}
+	out.OSInfo = c.osInfo
 
 	var dt float64
 	if c.hasPrev {

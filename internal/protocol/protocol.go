@@ -20,6 +20,7 @@ type Envelope struct {
 type MetricReportPayload struct {
 	TS              int64     `json:"ts"`
 	SampleCount     int       `json:"sample_count"`
+	OSInfo          string    `json:"os_info,omitempty"`
 	CPUCores        int       `json:"cpu_cores,omitempty"`
 	CPUAvgPct       float64   `json:"cpu_avg_pct"`
 	CPUMaxPct       float64   `json:"cpu_max_pct"`

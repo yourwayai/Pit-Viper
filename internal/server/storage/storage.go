@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS nodes (
 	public_alias TEXT UNIQUE,
 	public_region TEXT NOT NULL DEFAULT '',
 	public_sort_order INTEGER NOT NULL DEFAULT 0,
+	os_info TEXT NOT NULL DEFAULT '',
 	cpu_cores INTEGER NOT NULL DEFAULT 0,
 	mem_total_bytes INTEGER NOT NULL DEFAULT 0,
 	disk_total_bytes INTEGER NOT NULL DEFAULT 0,

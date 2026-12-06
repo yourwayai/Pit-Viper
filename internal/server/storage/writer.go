@@ -56,6 +56,7 @@ type MetricDetail struct {
 type MetricPoint struct {
 	NodeID         string        `json:"node_id"`
 	TS             int64         `json:"ts"`
+	OSInfo         string        `json:"-"`
 	CPUCores       int           `json:"-"`
 	CPUAvgPct      float64       `json:"cpu_avg_pct"`
 	CPUMaxPct      float64       `json:"cpu_max_pct"`
@@ -238,6 +239,7 @@ func (s *Store) flushMetricBatch(ctx context.Context, batch []writeRequest) erro
 		updateSeenStmt, err := tx.PrepareContext(ctx, `
 			UPDATE nodes SET
 				last_seen_ts = MAX(last_seen_ts, ?),
+				os_info = CASE WHEN ? != '' THEN ? ELSE os_info END,
 				cpu_cores = CASE WHEN ? > 0 THEN ? ELSE cpu_cores END,
 				mem_total_bytes = CASE WHEN ? > 0 THEN ? ELSE mem_total_bytes END,
 				disk_total_bytes = CASE WHEN ? > 0 THEN ? ELSE disk_total_bytes END
@@ -267,6 +269,7 @@ func (s *Store) flushMetricBatch(ctx context.Context, batch []writeRequest) erro
 			}
 			if _, err := updateSeenStmt.ExecContext(ctx,
 				pt.TS,
+				pt.OSInfo, pt.OSInfo,
 				pt.CPUCores, pt.CPUCores,
 				int64(pt.MemTotalBytes), int64(pt.MemTotalBytes),
 				int64(pt.DiskTotalBytes), int64(pt.DiskTotalBytes),

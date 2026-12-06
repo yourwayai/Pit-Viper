@@ -136,6 +136,7 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("apply schema ddl: %w", err)
 	}
 	if err := ensureTableColumns(ctx, db, "nodes", []columnMigration{
+		{"os_info", `ALTER TABLE nodes ADD COLUMN os_info TEXT NOT NULL DEFAULT '';`},
 		{"cpu_cores", `ALTER TABLE nodes ADD COLUMN cpu_cores INTEGER NOT NULL DEFAULT 0;`},
 		{"mem_total_bytes", `ALTER TABLE nodes ADD COLUMN mem_total_bytes INTEGER NOT NULL DEFAULT 0;`},
 		{"disk_total_bytes", `ALTER TABLE nodes ADD COLUMN disk_total_bytes INTEGER NOT NULL DEFAULT 0;`},

@@ -390,3 +390,31 @@ func ParseThermalMillideg(data []byte) (float64, bool) {
 	}
 	return v / 1000.0, true
 }
+
+// ParseOSReleaseName extracts a concise distro name like "Debian 13" or "Ubuntu 24.04" from /etc/os-release.
+func ParseOSReleaseName(data []byte) string {
+	var id, version, pretty string
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		s := strings.TrimSpace(string(line))
+		if eq := strings.IndexByte(s, '='); eq > 0 {
+			k := s[:eq]
+			v := strings.Trim(s[eq+1:], `"'`)
+			switch k {
+			case "ID":
+				id = v
+			case "VERSION_ID":
+				version = v
+			case "PRETTY_NAME":
+				pretty = v
+			}
+		}
+	}
+	if id != "" {
+		name := strings.ToUpper(id[:1]) + id[1:]
+		if version != "" {
+			return name + " " + version
+		}
+		return name
+	}
+	return pretty
+}

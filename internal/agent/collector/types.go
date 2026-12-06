@@ -8,8 +8,9 @@ import (
 
 // HostSample represents a 1-second point-in-time host metric reading.
 type HostSample struct {
-	TS             time.Time
-	CPUCores       int
+	TS              time.Time
+	OSInfo          string
+	CPUCores        int
 	CPUPct         float64
 	CPUUserPct     float64
 	CPUSysPct      float64

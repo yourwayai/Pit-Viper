@@ -79,6 +79,11 @@ func TestParseProcLoadUptimeDiskAndThermal(t *testing.T) {
 	if !ok || math.Abs(temp-48.5) > 0.01 {
 		t.Fatalf("expected 48.5C, got %.2f (ok=%v)", temp, ok)
 	}
+
+	osName := ParseOSReleaseName([]byte("PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian\nVERSION_ID=\"13\"\n"))
+	if osName != "Debian 13" {
+		t.Fatalf("expected 'Debian 13', got %q", osName)
+	}
 }
 
 func TestParseProcNetDev(t *testing.T) {

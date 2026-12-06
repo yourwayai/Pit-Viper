@@ -135,6 +135,7 @@ func TestAdminAuthNodeLifecycleAndAgentIngest(t *testing.T) {
 	now := time.Now().Unix()
 	payloadBytes, _ := json.Marshal(protocol.MetricReportPayload{
 		TS:             now,
+		OSInfo:         "Debian 13 / amd64",
 		CPUCores:       4,
 		CPUAvgPct:      24.5,
 		CPUMaxPct:      48.0,
@@ -202,7 +203,7 @@ func TestAdminAuthNodeLifecycleAndAgentIngest(t *testing.T) {
 	if !strings.Contains(pubBody, `"tokyo-edge"`) {
 		t.Fatalf("expected alias tokyo-edge in public status: %s", pubBody)
 	}
-	for _, forbidden := range []string{created.ID, "tokyo-vps", created.AgentSecret, "raw_rx_bytes", "used_rx_bytes", "mem_total_bytes", "disk_total_bytes", "cpu_cores", "hostname", "ip"} {
+	for _, forbidden := range []string{created.ID, "tokyo-vps", created.AgentSecret, "raw_rx_bytes", "used_rx_bytes", "mem_total_bytes", "disk_total_bytes", "cpu_cores", "os_info", "Debian 13", "hostname", "ip"} {
 		if strings.Contains(pubBody, forbidden) {
 			t.Fatalf("forbidden secret/field %q leaked in public response: %s", forbidden, pubBody)
 		}

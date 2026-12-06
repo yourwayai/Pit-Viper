@@ -6,6 +6,7 @@ import "github.com/yourwayai/Pit-Viper/internal/agent/collector"
 // WindowSummary holds the aggregated avg and max metrics for a reporting interval.
 type WindowSummary struct {
 	SampleCount     int       `json:"sample_count"`
+	OSInfo          string    `json:"os_info,omitempty"`
 	CPUCores        int       `json:"cpu_cores"`
 	CPUAvgPct       float64   `json:"cpu_avg_pct"`
 	CPUMaxPct       float64   `json:"cpu_max_pct"`
@@ -43,6 +44,7 @@ type WindowSummary struct {
 // WindowAggregator accumulates 1-second samples into a reporting window summary.
 type WindowAggregator struct {
 	count           int
+	osInfo          string
 	cpuCores        int
 	cpuSum          float64
 	cpuMax          float64
@@ -81,6 +83,9 @@ type WindowAggregator struct {
 // Add records one 1-second sample into the current window.
 func (a *WindowAggregator) Add(s collector.HostSample) {
 	a.count++
+	if s.OSInfo != "" {
+		a.osInfo = s.OSInfo
+	}
 	if s.CPUCores > 0 {
 		a.cpuCores = s.CPUCores
 	}
@@ -162,6 +167,7 @@ func (a *WindowAggregator) Flush() (WindowSummary, bool) {
 
 	out := WindowSummary{
 		SampleCount:     a.count,
+		OSInfo:          a.osInfo,
 		CPUCores:        a.cpuCores,
 		CPUAvgPct:       a.cpuSum / n,
 		CPUMaxPct:       a.cpuMax,
