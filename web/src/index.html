@@ -3,24 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>Pit-Viper</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <div id="app" class="container">
-      <header class="topbar">
+    <header class="topbar-shell">
+      <div class="topbar container">
         <div class="brand">
-          <span class="dot"></span>
-          <h1>Pit-Viper</h1>
-          <span class="tag">Read-Only Monitor</span>
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div class="brand-text">
+            <h1>Pit-Viper</h1>
+            <span class="subtitle">Read-Only Telemetry</span>
+          </div>
         </div>
-        <nav id="nav-actions" class="actions"></nav>
-      </header>
+        <nav id="nav-actions" class="actions" aria-label="Primary actions"></nav>
+      </div>
+    </header>
 
+    <div class="container main-wrap">
+      <div id="banner-root" aria-live="polite"></div>
       <main id="view-root"></main>
     </div>
 
-    <div id="modal-root" class="modal-backdrop hidden"></div>
+    <div id="modal-root" class="modal-backdrop hidden" role="presentation"></div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>
