@@ -407,6 +407,10 @@ function renderAdminView() {
   }
   const closeBtn = document.getElementById("btn-close-detail");
   if (closeBtn) closeBtn.onclick = () => { state.selectedNodeId = null; render(); };
+  const rotateBtn = document.getElementById("btn-rotate-secret");
+  if (rotateBtn) {
+    rotateBtn.onclick = () => openRotateSecretModal(rotateBtn.getAttribute("data-node-id"), rotateBtn.getAttribute("data-node-name"));
+  }
 }
 
 function renderBtopCockpit() {
@@ -466,6 +470,7 @@ function renderBtopCockpit() {
           <span class="btop-pill">Load: ${fmtNum(latest.load1_avg, 2)} / ${fmtNum(d.load5, 2)} / ${fmtNum(d.load15, 2)}</span>
           <span class="btop-pill">Tasks: ${d.tasks_running || 0}/${d.tasks_total || 0}</span>
           ${d.temp_c ? `<span class="btop-pill">Temp: ${d.temp_c.toFixed(1)}°C</span>` : ""}
+          <button type="button" id="btn-rotate-secret" data-node-id="${escapeHTML(node.id)}" data-node-name="${escapeHTML(node.name)}">Rotate Secret</button>
           <button type="button" id="btn-close-detail">Close</button>
         </div>
       </div>
@@ -629,6 +634,53 @@ function openDeleteConfirmModal(id, name) {
   };
 }
 
+function showNodeEnvModal(title, subtitle, nodeID, secret) {
+  const envSnippet = `PITVIPER_SERVER_URL=${location.origin}\nPITVIPER_NODE_ID=${nodeID}\nPITVIPER_AGENT_SECRET=${secret}`;
+  openModal(`
+    <div class="modal">
+      <h3>${escapeHTML(title)}</h3>
+      <p class="small">${escapeHTML(subtitle)}</p>
+      <pre class="code mono" id="env-snippet">${escapeHTML(envSnippet)}</pre>
+      <div class="row-end">
+        <button type="button" id="n-copy">Copy Env</button>
+        <button type="button" id="n-done" class="primary">Done</button>
+      </div>
+    </div>
+  `, "#n-copy");
+  document.getElementById("n-copy").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(envSnippet);
+      document.getElementById("n-copy").textContent = "Copied!";
+    } catch {
+      document.getElementById("n-copy").textContent = "Select & Copy Above";
+    }
+  };
+  document.getElementById("n-done").onclick = closeModal;
+}
+
+function openRotateSecretModal(id, name) {
+  openModal(`
+    <div class="modal">
+      <h3>Rotate Agent Secret</h3>
+      <p class="small">Issue a new HMAC secret for <strong>${escapeHTML(name)}</strong>? The previous secret stops working immediately, and you will need to update <code>/etc/pit-viper/agent.env</code> on that host.</p>
+      <div class="row-end">
+        <button type="button" id="rot-cancel">Cancel</button>
+        <button type="button" id="rot-confirm" class="danger">Rotate Secret</button>
+      </div>
+    </div>
+  `, "#rot-cancel");
+  document.getElementById("rot-cancel").onclick = closeModal;
+  document.getElementById("rot-confirm").onclick = async () => {
+    try {
+      const res = await apiFetch(`/api/v1/admin/nodes/${encodeURIComponent(id)}/rotate-secret`, { method: "POST" });
+      showNodeEnvModal("Secret Rotated", "Update /etc/pit-viper/agent.env and restart the agent:", res.id, res.agent_secret);
+    } catch (err) {
+      closeModal();
+      showBanner(err.message, "error");
+    }
+  };
+}
+
 function openAddNodeModal() {
   openModal(`
     <div class="modal">
@@ -668,27 +720,7 @@ function openAddNodeModal() {
       });
       await loadAdminNodes();
       render();
-      const envSnippet = `PITVIPER_SERVER_URL=${location.origin}\nPITVIPER_NODE_ID=${created.id}\nPITVIPER_AGENT_SECRET=${created.agent_secret}`;
-      openModal(`
-        <div class="modal">
-          <h3>Node Created</h3>
-          <p class="small">Save this secret now—it is shown only once. Add it to <code>/etc/pit-viper/agent.env</code>:</p>
-          <pre class="code mono" id="env-snippet">${escapeHTML(envSnippet)}</pre>
-          <div class="row-end">
-            <button type="button" id="n-copy">Copy Env</button>
-            <button type="button" id="n-done" class="primary">Done</button>
-          </div>
-        </div>
-      `, "#n-copy");
-      document.getElementById("n-copy").onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(envSnippet);
-          document.getElementById("n-copy").textContent = "Copied!";
-        } catch {
-          document.getElementById("n-copy").textContent = "Select & Copy Above";
-        }
-      };
-      document.getElementById("n-done").onclick = closeModal;
+      showNodeEnvModal("Node Created", "Save this secret now—it is shown only once. Add it to /etc/pit-viper/agent.env:", created.id, created.agent_secret);
     } catch (err) {
       document.getElementById("n-err").textContent = err.message;
     }

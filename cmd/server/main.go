@@ -72,12 +72,16 @@ func main() {
 		log.Fatalf("load embedded web assets: %v", err)
 	}
 
+	nonceStore := protocol.NewNonceStore(protocol.NonceTTL)
+
+	go runMaintenanceLoop(ctx, store, nonceStore)
+
 	handler := api.NewRouter(api.Options{
 		WebFS:         webFS,
 		Store:         store,
 		Cipher:        cipher,
 		AdminPassword: adminPassword,
-		NonceStore:    protocol.NewNonceStore(protocol.NonceTTL),
+		NonceStore:    nonceStore,
 	})
 
 	srv := &http.Server{
@@ -98,5 +102,27 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("graceful shutdown error: %v", err)
+	}
+}
+
+func runMaintenanceLoop(ctx context.Context, store *storage.Store, nonces *protocol.NonceStore) {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			mCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if err := store.DownsampleAndPrune(mCtx, now, 48*time.Hour, 30*24*time.Hour, 365*24*time.Hour); err != nil {
+				log.Printf("maintenance downsample error: %v", err)
+			}
+			if err := store.DeleteExpiredSessions(mCtx, now.Unix()); err != nil {
+				log.Printf("maintenance session prune error: %v", err)
+			}
+			cancel()
+			nonces.Prune(now)
+		}
 	}
 }

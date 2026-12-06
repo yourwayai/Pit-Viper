@@ -265,6 +265,7 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "CONFLICT", "failed to save node (check alias uniqueness)")
 		return
 	}
+	s.invalidatePublicCache()
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":                  nodeID,
@@ -342,8 +343,49 @@ func (s *server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "CONFLICT", "failed to update node")
 		return
 	}
+	s.invalidatePublicCache()
 
 	writeJSON(w, http.StatusOK, map[string]any{"updated": true, "id": rec.ID})
+}
+
+func (s *server) handleRotateNodeSecret(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Cipher == nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "encryption cipher not configured")
+		return
+	}
+	nodeID := r.PathValue("id")
+	rec, err := s.opts.Store.GetNodeByID(r.Context(), nodeID)
+	if errors.Is(err, storage.ErrNodeNotFound) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "node not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to load node")
+		return
+	}
+
+	newSecret, err := randomHex(32)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to generate new secret")
+		return
+	}
+	sealed, err := s.opts.Cipher.Seal([]byte(newSecret), []byte("node:"+rec.ID))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to encrypt new secret")
+		return
+	}
+
+	rec.AgentSecretEnc = sealed
+	if err := s.opts.Store.UpsertNode(r.Context(), rec); err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to save rotated secret")
+		return
+	}
+	s.invalidatePublicCache()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":           rec.ID,
+		"agent_secret": newSecret,
+	})
 }
 
 func (s *server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
@@ -357,6 +399,7 @@ func (s *server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete node")
 		return
 	}
+	s.invalidatePublicCache()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -432,10 +475,18 @@ func (s *server) handlePatchPublicConfig(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to update public config")
 		return
 	}
+	s.invalidatePublicCache()
 	writeJSON(w, http.StatusOK, cfg)
 }
 
 func (s *server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
+	now := s.now()
+	if allowed, retryAfter := s.publicLimiter.allow(clientIP(r), now); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many public status requests")
+		return
+	}
+
 	if s.opts.Store == nil {
 		if !s.opts.PublicEnabled {
 			writeError(w, http.StatusNotFound, "NOT_FOUND", "public status page is disabled")
@@ -446,17 +497,37 @@ func (s *server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.publicCache.mu.RLock()
+	if s.publicCache.valid && now.Before(s.publicCache.expires) {
+		enabled := s.publicCache.enabled
+		cached := s.publicCache.resp
+		s.publicCache.mu.RUnlock()
+		if !enabled {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "public status page is disabled")
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=5")
+		writeJSON(w, http.StatusOK, cached)
+		return
+	}
+	s.publicCache.mu.RUnlock()
+
 	cfg, err := s.opts.Store.GetPublicConfig(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to load public status")
 		return
 	}
 	if !cfg.Enabled {
+		s.publicCache.mu.Lock()
+		s.publicCache.valid = true
+		s.publicCache.enabled = false
+		s.publicCache.expires = now.Add(publicCacheTTL)
+		s.publicCache.mu.Unlock()
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "public status page is disabled")
 		return
 	}
 
-	snaps, err := s.opts.Store.ListPublicNodes(r.Context(), s.now())
+	snaps, err := s.opts.Store.ListPublicNodes(r.Context(), now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to load public nodes")
 		return
@@ -480,11 +551,20 @@ func (s *server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	w.Header().Set("Cache-Control", "public, max-age=10")
-	writeJSON(w, http.StatusOK, PublicStatusResponse{
+	resp := PublicStatusResponse{
 		SiteTitle:    cfg.SiteTitle,
 		Announcement: cfg.Announcement,
 		Theme:        cfg.Theme,
 		Nodes:        views,
-	})
+	}
+
+	s.publicCache.mu.Lock()
+	s.publicCache.valid = true
+	s.publicCache.enabled = true
+	s.publicCache.resp = resp
+	s.publicCache.expires = now.Add(publicCacheTTL)
+	s.publicCache.mu.Unlock()
+
+	w.Header().Set("Cache-Control", "public, max-age=5")
+	writeJSON(w, http.StatusOK, resp)
 }

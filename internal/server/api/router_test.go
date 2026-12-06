@@ -277,3 +277,158 @@ func TestPublicStatusDTOSanitizationGolden(t *testing.T) {
 		}
 	}
 }
+
+func TestSecurityHeadersOriginCookieAndRateLimiting(t *testing.T) {
+	ctx := context.Background()
+	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "sec.db"), storage.Options{
+		BatchSize:     1,
+		FlushInterval: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	_ = s.EnsureAdminUser(ctx, defaultAdminUserID, defaultAdminUsername, "managed")
+	c, _ := crypto.NewCipherFromHex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+
+	h := NewRouter(Options{
+		Store:           s,
+		Cipher:          c,
+		AdminPassword:   "pass",
+		LoginRateLimit:  2,
+		PublicRateLimit: 3,
+	})
+
+	// 1. Security headers + HTTPS Secure cookie via X-Forwarded-Proto
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/auth/login", strings.NewReader(`{"username":"admin","password":"pass"}`))
+	loginReq.RemoteAddr = "198.51.100.10:1234"
+	loginReq.Host = "monitor.example.com"
+	loginReq.Header.Set("Origin", "https://monitor.example.com")
+	loginReq.Header.Set("X-Forwarded-Proto", "https")
+	loginRec := httptest.NewRecorder()
+	h.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 login, got %d", loginRec.Code)
+	}
+	if loginRec.Header().Get("X-Frame-Options") != "DENY" || loginRec.Header().Get("X-Content-Type-Options") != "nosniff" || loginRec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("missing security headers: %+v", loginRec.Header())
+	}
+	cookies := loginRec.Result().Cookies()
+	if len(cookies) == 0 || !cookies[0].Secure {
+		t.Fatalf("expected Secure cookie when X-Forwarded-Proto=https, got %+v", cookies)
+	}
+	var loginBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &loginBody)
+
+	// 2. Cross-origin mutation rejected even with valid CSRF
+	crossReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/nodes", strings.NewReader(`{"name":"n1"}`))
+	crossReq.Host = "monitor.example.com"
+	crossReq.Header.Set("Origin", "https://evil.example.com")
+	crossReq.Header.Set("X-CSRF-Token", loginBody.CSRFToken)
+	crossReq.AddCookie(cookies[0])
+	crossRec := httptest.NewRecorder()
+	h.ServeHTTP(crossRec, crossReq)
+	if crossRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on cross-origin mutation, got %d", crossRec.Code)
+	}
+
+	// 3. Login rate limit (limit=2): spoofed X-Forwarded-For from public RemoteAddr must NOT bypass
+	bad1 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+	bad1.RemoteAddr = "198.51.100.10:1235"
+	bad1.Header.Set("X-Forwarded-For", "203.0.113.1")
+	bad1Rec := httptest.NewRecorder()
+	h.ServeHTTP(bad1Rec, bad1)
+	if bad1Rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on 2nd login attempt, got %d", bad1Rec.Code)
+	}
+
+	bad2 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+	bad2.RemoteAddr = "198.51.100.10:1236"
+	bad2.Header.Set("X-Forwarded-For", "203.0.113.2")
+	bad2Rec := httptest.NewRecorder()
+	h.ServeHTTP(bad2Rec, bad2)
+	if bad2Rec.Code != http.StatusTooManyRequests || bad2Rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 RATE_LIMITED with Retry-After on 3rd attempt, got %d", bad2Rec.Code)
+	}
+
+	// 4. Public cache invalidation & rate limit (limit=3)
+	for i := range 3 {
+		pubReq := httptest.NewRequest(http.MethodGet, "/api/v1/public/status", nil)
+		pubReq.RemoteAddr = "198.51.100.20:4000"
+		pubRec := httptest.NewRecorder()
+		h.ServeHTTP(pubRec, pubReq)
+		if pubRec.Code != http.StatusNotFound {
+			t.Fatalf("attempt %d expected 404, got %d", i, pubRec.Code)
+		}
+	}
+	pubLimited := httptest.NewRequest(http.MethodGet, "/api/v1/public/status", nil)
+	pubLimited.RemoteAddr = "198.51.100.20:4001"
+	pubLimitedRec := httptest.NewRecorder()
+	h.ServeHTTP(pubLimitedRec, pubLimited)
+	if pubLimitedRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 4th public status call, got %d", pubLimitedRec.Code)
+	}
+}
+
+func TestRotateNodeSecretInvalidatesOldSecret(t *testing.T) {
+	h, _, _ := newTestRouterWithStore(t)
+	cookie, csrf := loginTestAdmin(t, h)
+
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/nodes", strings.NewReader(`{"name":"rotate-vps"}`))
+	createReq.AddCookie(cookie)
+	createReq.Header.Set("X-CSRF-Token", csrf)
+	createRec := httptest.NewRecorder()
+	h.ServeHTTP(createRec, createReq)
+	var created struct {
+		ID          string `json:"id"`
+		AgentSecret string `json:"agent_secret"`
+	}
+	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
+
+	rotReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/nodes/"+created.ID+"/rotate-secret", nil)
+	rotReq.AddCookie(cookie)
+	rotReq.Header.Set("X-CSRF-Token", csrf)
+	rotRec := httptest.NewRecorder()
+	h.ServeHTTP(rotRec, rotReq)
+	if rotRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on rotate-secret, got %d: %s", rotRec.Code, rotRec.Body.String())
+	}
+	var rotated struct {
+		AgentSecret string `json:"agent_secret"`
+	}
+	_ = json.Unmarshal(rotRec.Body.Bytes(), &rotated)
+	if rotated.AgentSecret == "" || rotated.AgentSecret == created.AgentSecret {
+		t.Fatalf("expected distinct rotated secret")
+	}
+
+	now := time.Now().Unix()
+	body := []byte(`{"v":1,"type":"hello","ts":` + strconv.FormatInt(now, 10) + `}`)
+	nonce := "abcdef0123456789abcdef0123456789"
+	canonical := protocol.CanonicalString(http.MethodPost, "/agent/report", created.ID, now, nonce, body)
+
+	// Old secret must be rejected immediately
+	oldReq := httptest.NewRequest(http.MethodPost, "/agent/report", bytes.NewReader(body))
+	oldReq.Header.Set(protocol.HeaderNodeID, created.ID)
+	oldReq.Header.Set(protocol.HeaderTimestamp, strconv.FormatInt(now, 10))
+	oldReq.Header.Set(protocol.HeaderNonce, nonce)
+	oldReq.Header.Set(protocol.HeaderSignature, protocol.Sign([]byte(created.AgentSecret), canonical))
+	oldRec := httptest.NewRecorder()
+	h.ServeHTTP(oldRec, oldReq)
+	if oldRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with old secret after rotation, got %d", oldRec.Code)
+	}
+
+	// New secret must succeed
+	newReq := httptest.NewRequest(http.MethodPost, "/agent/report", bytes.NewReader(body))
+	newReq.Header.Set(protocol.HeaderNodeID, created.ID)
+	newReq.Header.Set(protocol.HeaderTimestamp, strconv.FormatInt(now, 10))
+	newReq.Header.Set(protocol.HeaderNonce, nonce)
+	newReq.Header.Set(protocol.HeaderSignature, protocol.Sign([]byte(rotated.AgentSecret), canonical))
+	newRec := httptest.NewRecorder()
+	h.ServeHTTP(newRec, newReq)
+	if newRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with rotated secret, got %d: %s", newRec.Code, newRec.Body.String())
+	}
+}

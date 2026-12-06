@@ -106,6 +106,17 @@ func NewNonceStore(ttl time.Duration) *NonceStore {
 	}
 }
 
+// Prune removes expired nonce entries to keep memory bounded during idle periods.
+func (s *NonceStore) Prune(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, exp := range s.entries {
+		if !now.Before(exp) {
+			delete(s.entries, k)
+		}
+	}
+}
+
 // CheckAndRecord validates the nonce format and rejects duplicates within TTL.
 func (s *NonceStore) CheckAndRecord(nodeID, nonce string, now time.Time) error {
 	if len(nonce) < 32 || len(nonce) > 64 {

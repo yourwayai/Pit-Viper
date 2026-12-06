@@ -115,6 +115,14 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	})
 }
 
+// DeleteExpiredSessions prunes sessions whose expiration timestamp is at or before nowUnix.
+func (s *Store) DeleteExpiredSessions(ctx context.Context, nowUnix int64) error {
+	return s.execWriteTask(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE expires_ts <= ?`, nowUnix)
+		return err
+	})
+}
+
 // GetNodeByID fetches a node record by ID.
 func (s *Store) GetNodeByID(ctx context.Context, id string) (NodeRecord, error) {
 	var n NodeRecord

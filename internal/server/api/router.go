@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yourwayai/Pit-Viper/internal/protocol"
@@ -20,6 +21,7 @@ import (
 const (
 	sessionCookieName    = "pit_viper_session"
 	maxAdminPayloadBytes = 256 << 10 // 256 KiB
+	publicCacheTTL       = 5 * time.Second
 )
 
 // ErrorDetail represents the unified API error payload.
@@ -65,19 +67,32 @@ type PublicStatusResponse struct {
 
 // Options configures the HTTP router.
 type Options struct {
-	WebFS         fs.FS
-	Store         *storage.Store
-	Cipher        *crypto.Cipher
-	AdminPassword string
-	NonceStore    *protocol.NonceStore
-	PublicEnabled bool
-	PublicStatus  PublicStatusResponse
+	WebFS           fs.FS
+	Store           *storage.Store
+	Cipher          *crypto.Cipher
+	AdminPassword   string
+	NonceStore      *protocol.NonceStore
+	LoginRateLimit  int
+	PublicRateLimit int
+	PublicEnabled   bool
+	PublicStatus    PublicStatusResponse
+}
+
+type publicCacheState struct {
+	mu      sync.RWMutex
+	valid   bool
+	expires time.Time
+	enabled bool
+	resp    PublicStatusResponse
 }
 
 type server struct {
 	opts          Options
 	adminPassHash [32]byte
 	nonceStore    *protocol.NonceStore
+	loginLimiter  *ipRateLimiter
+	publicLimiter *ipRateLimiter
+	publicCache   publicCacheState
 	now           func() time.Time
 }
 
@@ -87,10 +102,21 @@ func NewRouter(opts Options) http.Handler {
 	if nonces == nil {
 		nonces = protocol.NewNonceStore(protocol.NonceTTL)
 	}
+	loginLimit := opts.LoginRateLimit
+	if loginLimit <= 0 {
+		loginLimit = 10
+	}
+	pubLimit := opts.PublicRateLimit
+	if pubLimit <= 0 {
+		pubLimit = 60
+	}
+
 	s := &server{
 		opts:          opts,
 		adminPassHash: sha256.Sum256([]byte(opts.AdminPassword)),
 		nonceStore:    nonces,
+		loginLimiter:  newIPRateLimiter(loginLimit, time.Minute),
+		publicLimiter: newIPRateLimiter(pubLimit, time.Minute),
 		now:           time.Now,
 	}
 
@@ -115,6 +141,7 @@ func NewRouter(opts Options) http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/nodes", s.requireAdmin(s.handleListNodes))
 	mux.HandleFunc("POST /api/v1/admin/nodes", s.requireAdmin(s.handleCreateNode))
 	mux.HandleFunc("PATCH /api/v1/admin/nodes/{id}", s.requireAdmin(s.handlePatchNode))
+	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/rotate-secret", s.requireAdmin(s.handleRotateNodeSecret))
 	mux.HandleFunc("DELETE /api/v1/admin/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
 	mux.HandleFunc("GET /api/v1/admin/nodes/{id}/metrics", s.requireAdmin(s.handleNodeMetrics))
 	mux.HandleFunc("GET /api/v1/admin/public-config", s.requireAdmin(s.handleGetPublicConfig))
@@ -141,7 +168,13 @@ func NewRouter(opts Options) http.Handler {
 		})
 	}
 
-	return mux
+	return withSecurityHeaders(mux)
+}
+
+func (s *server) invalidatePublicCache() {
+	s.publicCache.mu.Lock()
+	s.publicCache.valid = false
+	s.publicCache.mu.Unlock()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

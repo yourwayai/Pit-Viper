@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/yourwayai/Pit-Viper/internal/server/storage"
@@ -26,6 +27,18 @@ type loginRequest struct {
 }
 
 func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !verifySameOrigin(r) {
+		writeError(w, http.StatusForbidden, "ORIGIN_MISMATCH", "cross-origin login request rejected")
+		return
+	}
+
+	now := s.now()
+	if allowed, retryAfter := s.loginLimiter.allow(clientIP(r), now); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many login attempts, retry later")
+		return
+	}
+
 	if s.opts.Store == nil || s.opts.AdminPassword == "" {
 		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "authentication store not configured")
 		return
@@ -59,7 +72,6 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := s.now()
 	if err := s.opts.Store.CreateSession(r.Context(), storage.SessionRecord{
 		ID:        sid,
 		UserID:    defaultAdminUserID,
@@ -77,6 +89,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		Expires:  now.Add(sessionDuration),
 		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 
@@ -98,6 +111,7 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 	w.WriteHeader(http.StatusNoContent)
@@ -133,9 +147,13 @@ func (s *server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		// Require CSRF token on mutating requests.
+		// Require same-origin and CSRF token on mutating requests.
 		switch r.Method {
 		case http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete:
+			if !verifySameOrigin(r) {
+				writeError(w, http.StatusForbidden, "ORIGIN_MISMATCH", "cross-origin mutation rejected")
+				return
+			}
 			provided := r.Header.Get("X-CSRF-Token")
 			if subtle.ConstantTimeCompare([]byte(provided), []byte(sess.CSRFToken)) != 1 {
 				writeError(w, http.StatusForbidden, "CSRF_MISMATCH", "missing or invalid CSRF token")
