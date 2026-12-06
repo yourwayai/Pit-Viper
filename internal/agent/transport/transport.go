@@ -1,4 +1,6 @@
-// Package transport implements outbound-only HMAC-signed agent transport over HTTPS POST (and WS in M1).
+//go:build !lite
+
+// Package transport implements outbound-only HMAC-signed agent transport over HTTPS POST (and WS in v0.2).
 package transport
 
 import (
@@ -53,11 +55,10 @@ func (c *Client) PostReport(ctx context.Context, env protocol.Envelope) (protoco
 		return protocol.FallbackReportResponse{}, err
 	}
 	ts := time.Now().Unix()
-	const path = "/agent/report"
-	canonical := protocol.CanonicalString(http.MethodPost, path, c.nodeID, ts, nonce, body)
+	canonical := protocol.CanonicalString(http.MethodPost, protocol.AgentReportPath, c.nodeID, ts, nonce, body)
 	sig := protocol.Sign(c.secret, canonical)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.serverURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.serverURL+protocol.AgentReportPath, bytes.NewReader(body))
 	if err != nil {
 		return protocol.FallbackReportResponse{}, err
 	}

@@ -2,10 +2,24 @@
 package api
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/yourwayai/Pit-Viper/internal/protocol"
+	"github.com/yourwayai/Pit-Viper/internal/server/crypto"
+	"github.com/yourwayai/Pit-Viper/internal/server/storage"
+)
+
+const (
+	sessionCookieName    = "pit_viper_session"
+	maxAdminPayloadBytes = 256 << 10 // 256 KiB
 )
 
 // ErrorDetail represents the unified API error payload.
@@ -52,35 +66,66 @@ type PublicStatusResponse struct {
 // Options configures the HTTP router.
 type Options struct {
 	WebFS         fs.FS
+	Store         *storage.Store
+	Cipher        *crypto.Cipher
+	AdminPassword string
+	NonceStore    *protocol.NonceStore
 	PublicEnabled bool
 	PublicStatus  PublicStatusResponse
 }
 
+type server struct {
+	opts          Options
+	adminPassHash [32]byte
+	nonceStore    *protocol.NonceStore
+	now           func() time.Time
+}
+
 // NewRouter builds the unified HTTP handler for pit-viper-server.
 func NewRouter(opts Options) http.Handler {
+	nonces := opts.NonceStore
+	if nonces == nil {
+		nonces = protocol.NewNonceStore(protocol.NonceTTL)
+	}
+	s := &server{
+		opts:          opts,
+		adminPassHash: sha256.Sum256([]byte(opts.AdminPassword)),
+		nonceStore:    nonces,
+		now:           time.Now,
+	}
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
+	// Agent ingest routes
+	mux.HandleFunc("POST /agent/report", s.handleAgentReport)
 	mux.HandleFunc("/agent/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "agent hmac authentication required")
 	})
+
+	// Admin auth routes
+	mux.HandleFunc("POST /api/v1/admin/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/admin/auth/logout", s.requireAdmin(s.handleLogout))
+	mux.HandleFunc("GET /api/v1/admin/auth/me", s.requireAdmin(s.handleMe))
+
+	// Admin node & config routes
+	mux.HandleFunc("GET /api/v1/admin/nodes", s.requireAdmin(s.handleListNodes))
+	mux.HandleFunc("POST /api/v1/admin/nodes", s.requireAdmin(s.handleCreateNode))
+	mux.HandleFunc("PATCH /api/v1/admin/nodes/{id}", s.requireAdmin(s.handlePatchNode))
+	mux.HandleFunc("DELETE /api/v1/admin/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
+	mux.HandleFunc("GET /api/v1/admin/nodes/{id}/metrics", s.requireAdmin(s.handleNodeMetrics))
+	mux.HandleFunc("GET /api/v1/admin/public-config", s.requireAdmin(s.handleGetPublicConfig))
+	mux.HandleFunc("PATCH /api/v1/admin/public-config", s.requireAdmin(s.handlePatchPublicConfig))
 
 	mux.HandleFunc("/api/v1/admin/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "admin authentication required")
 	})
 
-	mux.HandleFunc("GET /api/v1/public/status", func(w http.ResponseWriter, _ *http.Request) {
-		if !opts.PublicEnabled {
-			writeError(w, http.StatusNotFound, "NOT_FOUND", "public status page is disabled")
-			return
-		}
-		w.Header().Set("Cache-Control", "public, max-age=10")
-		writeJSON(w, http.StatusOK, opts.PublicStatus)
-	})
-
+	// Sanitized public routes
+	mux.HandleFunc("GET /api/v1/public/status", s.handlePublicStatus)
 	mux.HandleFunc("/api/v1/public/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "public resource not found")
 	})
@@ -112,4 +157,26 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 			Message: message,
 		},
 	})
+}
+
+func readLimitedJSON(r *http.Request, limit int64, dst any) (int, string, string) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		return http.StatusBadRequest, "INVALID_ARGUMENT", "failed to read request body"
+	}
+	if int64(len(body)) > limit {
+		return http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "request payload exceeds limit"
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		return http.StatusBadRequest, "INVALID_ARGUMENT", "malformed json payload"
+	}
+	return 0, "", ""
+}
+
+func randomHex(numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }

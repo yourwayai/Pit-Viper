@@ -18,6 +18,8 @@ type HostSample struct {
 	DiskTotalBytes uint64
 	NetRxBytes     uint64
 	NetTxBytes     uint64
+	NetRxRate      float64
+	NetTxRate      float64
 	Load1          float64
 }
 

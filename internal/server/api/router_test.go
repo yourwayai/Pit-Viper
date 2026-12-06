@@ -1,12 +1,71 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/yourwayai/Pit-Viper/internal/protocol"
+	"github.com/yourwayai/Pit-Viper/internal/server/crypto"
+	"github.com/yourwayai/Pit-Viper/internal/server/storage"
 )
+
+func newTestRouterWithStore(t *testing.T) (http.Handler, *storage.Store, *crypto.Cipher) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := storage.Open(ctx, filepath.Join(t.TempDir(), "api.db"), storage.Options{
+		BatchSize:     1,
+		FlushInterval: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	if err := s.EnsureAdminUser(ctx, defaultAdminUserID, defaultAdminUsername, "managed"); err != nil {
+		t.Fatalf("ensure admin user: %v", err)
+	}
+	c, err := crypto.NewCipherFromHex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatalf("new cipher: %v", err)
+	}
+	h := NewRouter(Options{
+		Store:         s,
+		Cipher:        c,
+		AdminPassword: "test-admin-password",
+	})
+	return h, s, c
+}
+
+func loginTestAdmin(t *testing.T, h http.Handler) (*http.Cookie, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/auth/login", strings.NewReader(`{"username":"admin","password":"test-admin-password"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode login response: %v", err)
+	}
+	for _, ck := range rec.Result().Cookies() {
+		if ck.Name == sessionCookieName {
+			return ck, body.CSRFToken
+		}
+	}
+	t.Fatal("missing session cookie")
+	return nil, ""
+}
 
 func TestHealthzAndPublicDisabled(t *testing.T) {
 	h := NewRouter(Options{PublicEnabled: false})
@@ -26,6 +85,133 @@ func TestHealthzAndPublicDisabled(t *testing.T) {
 	h.ServeHTTP(pubRec, pubReq)
 	if pubRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 when public page disabled, got %d", pubRec.Code)
+	}
+}
+
+func TestAdminAuthNodeLifecycleAndAgentIngest(t *testing.T) {
+	h, _, _ := newTestRouterWithStore(t)
+
+	// Wrong password -> 401
+	badLogin := httptest.NewRequest(http.MethodPost, "/api/v1/admin/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badLogin)
+	if badRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on wrong password, got %d", badRec.Code)
+	}
+
+	cookie, csrf := loginTestAdmin(t, h)
+
+	// Missing CSRF on POST -> 403
+	noCSRF := httptest.NewRequest(http.MethodPost, "/api/v1/admin/nodes", strings.NewReader(`{"name":"vps-1"}`))
+	noCSRF.AddCookie(cookie)
+	noCSRFRec := httptest.NewRecorder()
+	h.ServeHTTP(noCSRFRec, noCSRF)
+	if noCSRFRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF token, got %d", noCSRFRec.Code)
+	}
+
+	// Create node -> 201 with generated node ID and secret
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/nodes", strings.NewReader(`{"name":"tokyo-vps","billing_reset_day":5,"traffic_quota_bytes":1073741824,"public_enabled":true,"public_alias":"tokyo-edge","public_region":"JP"}`))
+	createReq.AddCookie(cookie)
+	createReq.Header.Set("X-CSRF-Token", csrf)
+	createRec := httptest.NewRecorder()
+	h.ServeHTTP(createRec, createReq)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on create node, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+
+	var created struct {
+		ID          string `json:"id"`
+		AgentSecret string `json:"agent_secret"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created node: %v", err)
+	}
+	if created.ID == "" || created.AgentSecret == "" {
+		t.Fatalf("expected generated id and secret, got %+v", created)
+	}
+
+	// Send signed metric_report from agent
+	now := time.Now().Unix()
+	payloadBytes, _ := json.Marshal(protocol.MetricReportPayload{
+		TS:         now,
+		CPUAvgPct:  24.5,
+		CPUMaxPct:  48.0,
+		MemAvgPct:  52.1,
+		MemMaxPct:  53.0,
+		DiskAvgPct: 31.0,
+		DiskMaxPct: 31.0,
+		Load1Avg:   0.35,
+		RawRxBytes: 1000,
+		RawTxBytes: 2000,
+	})
+	envBytes, _ := json.Marshal(protocol.Envelope{
+		Version: protocol.ProtocolVersion,
+		Type:    protocol.MsgMetricReport,
+		TS:      now,
+		Payload: payloadBytes,
+	})
+
+	nonce := "0123456789abcdef0123456789abcdef"
+	canonical := protocol.CanonicalString(http.MethodPost, "/agent/report", created.ID, now, nonce, envBytes)
+	sig := protocol.Sign([]byte(created.AgentSecret), canonical)
+
+	repReq := httptest.NewRequest(http.MethodPost, "/agent/report", bytes.NewReader(envBytes))
+	repReq.Header.Set(protocol.HeaderNodeID, created.ID)
+	repReq.Header.Set(protocol.HeaderTimestamp, strconv.FormatInt(now, 10))
+	repReq.Header.Set(protocol.HeaderNonce, nonce)
+	repReq.Header.Set(protocol.HeaderSignature, sig)
+	repRec := httptest.NewRecorder()
+	h.ServeHTTP(repRec, repReq)
+	if repRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on signed /agent/report, got %d: %s", repRec.Code, repRec.Body.String())
+	}
+
+	// Replay same nonce -> 409 REPLAY_DETECTED
+	repReplay := httptest.NewRequest(http.MethodPost, "/agent/report", bytes.NewReader(envBytes))
+	repReplay.Header.Set(protocol.HeaderNodeID, created.ID)
+	repReplay.Header.Set(protocol.HeaderTimestamp, strconv.FormatInt(now, 10))
+	repReplay.Header.Set(protocol.HeaderNonce, nonce)
+	repReplay.Header.Set(protocol.HeaderSignature, sig)
+	repReplayRec := httptest.NewRecorder()
+	h.ServeHTTP(repReplayRec, repReplay)
+	if repReplayRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on replay, got %d: %s", repReplayRec.Code, repReplayRec.Body.String())
+	}
+
+	// Enable public status page & assert sanitized DTO contains no private fields
+	pubPatch := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/public-config", strings.NewReader(`{"enabled":true,"site_title":"My Nodes"}`))
+	pubPatch.AddCookie(cookie)
+	pubPatch.Header.Set("X-CSRF-Token", csrf)
+	pubPatchRec := httptest.NewRecorder()
+	h.ServeHTTP(pubPatchRec, pubPatch)
+	if pubPatchRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on patch public-config, got %d", pubPatchRec.Code)
+	}
+
+	pubStatusReq := httptest.NewRequest(http.MethodGet, "/api/v1/public/status", nil)
+	pubStatusRec := httptest.NewRecorder()
+	h.ServeHTTP(pubStatusRec, pubStatusReq)
+	if pubStatusRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on public status, got %d: %s", pubStatusRec.Code, pubStatusRec.Body.String())
+	}
+	pubBody := pubStatusRec.Body.String()
+	if !strings.Contains(pubBody, `"tokyo-edge"`) {
+		t.Fatalf("expected alias tokyo-edge in public status: %s", pubBody)
+	}
+	for _, forbidden := range []string{created.ID, "tokyo-vps", created.AgentSecret, "raw_rx_bytes", "used_rx_bytes", "hostname", "ip"} {
+		if strings.Contains(pubBody, forbidden) {
+			t.Fatalf("forbidden secret/field %q leaked in public response: %s", forbidden, pubBody)
+		}
+	}
+
+	// Verify admin metrics query returns persisted telemetry
+	metricsReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/nodes/"+created.ID+"/metrics", nil)
+	metricsReq.AddCookie(cookie)
+	metricsRec := httptest.NewRecorder()
+	h.ServeHTTP(metricsRec, metricsReq)
+	if metricsRec.Code != http.StatusOK || !strings.Contains(metricsRec.Body.String(), "24.5") {
+		t.Fatalf("expected stored metric 24.5, got %d: %s", metricsRec.Code, metricsRec.Body.String())
 	}
 }
 

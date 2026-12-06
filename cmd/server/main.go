@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yourwayai/Pit-Viper/internal/protocol"
 	"github.com/yourwayai/Pit-Viper/internal/server/api"
 	"github.com/yourwayai/Pit-Viper/internal/server/config"
 	"github.com/yourwayai/Pit-Viper/internal/server/crypto"
@@ -32,8 +35,19 @@ func main() {
 		log.Fatalf("unsafe data directory %s: %v", cfg.DataDir, err)
 	}
 
-	if _, err := crypto.LoadOrCreateMasterKey(cfg.MasterKeyHex, filepath.Join(cfg.DataDir, ".master_key")); err != nil {
+	cipher, err := crypto.LoadOrCreateMasterKey(cfg.MasterKeyHex, filepath.Join(cfg.DataDir, ".master_key"))
+	if err != nil {
 		log.Fatalf("init master key: %v", err)
+	}
+
+	adminPassword := cfg.AdminPassword
+	if adminPassword == "" {
+		raw := make([]byte, 12)
+		if _, err := rand.Read(raw); err != nil {
+			log.Fatalf("generate initial admin password: %v", err)
+		}
+		adminPassword = hex.EncodeToString(raw)
+		log.Printf("PITVIPER_ADMIN_PASSWORD not set; generated ephemeral admin password: %s", adminPassword)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -49,6 +63,10 @@ func main() {
 		}
 	}()
 
+	if err := store.EnsureAdminUser(ctx, "admin", "admin", "env-managed"); err != nil {
+		log.Fatalf("ensure admin user: %v", err)
+	}
+
 	webFS, err := web.DistFS()
 	if err != nil {
 		log.Fatalf("load embedded web assets: %v", err)
@@ -56,7 +74,10 @@ func main() {
 
 	handler := api.NewRouter(api.Options{
 		WebFS:         webFS,
-		PublicEnabled: false,
+		Store:         store,
+		Cipher:        cipher,
+		AdminPassword: adminPassword,
+		NonceStore:    protocol.NewNonceStore(protocol.NonceTTL),
 	})
 
 	srv := &http.Server{

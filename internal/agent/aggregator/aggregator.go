@@ -14,23 +14,27 @@ type WindowSummary struct {
 	DiskMaxPct  float64 `json:"disk_max_pct"`
 	Load1Avg    float64 `json:"load1_avg"`
 	Load1Max    float64 `json:"load1_max"`
+	NetRxRate   float64 `json:"net_rx_rate"`
+	NetTxRate   float64 `json:"net_tx_rate"`
 	NetRxBytes  uint64  `json:"net_rx_bytes"`
 	NetTxBytes  uint64  `json:"net_tx_bytes"`
 }
 
-// WindowAggregator accumulates 1-second samples into a 30-second (or configured) summary.
+// WindowAggregator accumulates 1-second samples into a reporting window summary.
 type WindowAggregator struct {
-	count      int
-	cpuSum     float64
-	cpuMax     float64
-	memSum     float64
-	memMax     float64
-	diskSum    float64
-	diskMax    float64
-	loadSum    float64
-	loadMax    float64
-	lastNetRx  uint64
-	lastNetTx  uint64
+	count        int
+	cpuSum       float64
+	cpuMax       float64
+	memSum       float64
+	memMax       float64
+	diskSum      float64
+	diskMax      float64
+	loadSum      float64
+	loadMax      float64
+	netRxRateSum float64
+	netTxRateSum float64
+	lastNetRx    uint64
+	lastNetTx    uint64
 }
 
 // Add records one 1-second sample into the current window.
@@ -40,6 +44,8 @@ func (a *WindowAggregator) Add(s collector.HostSample) {
 	a.memSum += s.MemPct
 	a.diskSum += s.DiskPct
 	a.loadSum += s.Load1
+	a.netRxRateSum += s.NetRxRate
+	a.netTxRateSum += s.NetTxRate
 
 	if a.count == 1 || s.CPUPct > a.cpuMax {
 		a.cpuMax = s.CPUPct
@@ -74,6 +80,8 @@ func (a *WindowAggregator) Flush() (WindowSummary, bool) {
 		DiskMaxPct:  a.diskMax,
 		Load1Avg:    a.loadSum / n,
 		Load1Max:    a.loadMax,
+		NetRxRate:   a.netRxRateSum / n,
+		NetTxRate:   a.netTxRateSum / n,
 		NetRxBytes:  a.lastNetRx,
 		NetTxBytes:  a.lastNetTx,
 	}

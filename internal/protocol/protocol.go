@@ -1,53 +1,11 @@
-// Package protocol defines the read-only wire protocol, clamping rules, and HMAC authentication shared by server and agents.
+//go:build !lite
+
 package protocol
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
-)
-
-const (
-	// ProtocolVersion is the current wire envelope version.
-	ProtocolVersion = 1
-
-	// MaxAgentPayloadBytes caps single agent request payloads at 1 MiB.
-	MaxAgentPayloadBytes = 1 << 20
-
-	// MinStreamIntervalMS enforces the minimum 1-second interval for ephemeral live streams.
-	MinStreamIntervalMS = 1000
-
-	// MaxStreamTTLSec caps ephemeral live stream duration per lease at 120 seconds.
-	MaxStreamTTLSec = 120
-
-	// MaxProbesPerNode caps active network probes per node.
-	MaxProbesPerNode = 32
-
-	// MinProbeIntervalSec enforces the minimum probe execution interval.
-	MinProbeIntervalSec = 15
-)
-
-// Uplink message types sent from agent to server.
-const (
-	MsgHello        = "hello"
-	MsgMetricReport = "metric_report"
-	MsgProbeResult  = "probe_result"
-	MsgPong         = "pong"
-)
-
-// Downlink message types allowed from server to agent (strict read-only whitelist).
-const (
-	CmdPing         = "ping"
-	CmdSetStream    = "set_stream"
-	CmdUpdateProbes = "update_probes"
-)
-
-var (
-	// ErrDisallowedCommand indicates an unknown or non-read-only downlink command type.
-	ErrDisallowedCommand = errors.New("disallowed downlink command type")
-	// ErrInvalidProbeConfig indicates a probe configuration violated safety bounds.
-	ErrInvalidProbeConfig = errors.New("invalid probe configuration")
 )
 
 // Envelope wraps all uplink and downlink JSON frames.
@@ -56,6 +14,24 @@ type Envelope struct {
 	Type    string          `json:"type"`
 	TS      int64           `json:"ts"`
 	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// MetricReportPayload is the aggregated host telemetry report sent by agents.
+type MetricReportPayload struct {
+	TS          int64   `json:"ts"`
+	SampleCount int     `json:"sample_count"`
+	CPUAvgPct   float64 `json:"cpu_avg_pct"`
+	CPUMaxPct   float64 `json:"cpu_max_pct"`
+	MemAvgPct   float64 `json:"mem_avg_pct"`
+	MemMaxPct   float64 `json:"mem_max_pct"`
+	DiskAvgPct  float64 `json:"disk_avg_pct"`
+	DiskMaxPct  float64 `json:"disk_max_pct"`
+	Load1Avg    float64 `json:"load1_avg"`
+	Load1Max    float64 `json:"load1_max"`
+	NetRxRate   float64 `json:"net_rx_rate"`
+	NetTxRate   float64 `json:"net_tx_rate"`
+	RawRxBytes  uint64  `json:"raw_rx_bytes"`
+	RawTxBytes  uint64  `json:"raw_tx_bytes"`
 }
 
 // DownlinkCommand represents a validated read-only server-to-agent instruction.
@@ -129,16 +105,6 @@ func (p *UpdateProbesPayload) ValidateAndClamp() error {
 		}
 	}
 	return nil
-}
-
-// IsAllowedDownlinkCommand returns true only for the three hardcoded read-only downlink types.
-func IsAllowedDownlinkCommand(cmdType string) bool {
-	switch cmdType {
-	case CmdPing, CmdSetStream, CmdUpdateProbes:
-		return true
-	default:
-		return false
-	}
 }
 
 // NewDownlinkCommand validates the downlink command type against the read-only whitelist.
