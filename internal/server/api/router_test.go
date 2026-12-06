@@ -205,13 +205,14 @@ func TestAdminAuthNodeLifecycleAndAgentIngest(t *testing.T) {
 		}
 	}
 
-	// Verify admin metrics query returns persisted telemetry
+	// Verify admin metrics query returns persisted telemetry with snake_case JSON keys
 	metricsReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/nodes/"+created.ID+"/metrics", nil)
 	metricsReq.AddCookie(cookie)
 	metricsRec := httptest.NewRecorder()
 	h.ServeHTTP(metricsRec, metricsReq)
-	if metricsRec.Code != http.StatusOK || !strings.Contains(metricsRec.Body.String(), "24.5") {
-		t.Fatalf("expected stored metric 24.5, got %d: %s", metricsRec.Code, metricsRec.Body.String())
+	mBody := metricsRec.Body.String()
+	if metricsRec.Code != http.StatusOK || !strings.Contains(mBody, `"cpu_avg_pct":24.5`) || !strings.Contains(mBody, `"load1_avg":0.35`) {
+		t.Fatalf("expected snake_case metrics with cpu_avg_pct=24.5 and load1_avg=0.35, got %d: %s", metricsRec.Code, mBody)
 	}
 }
 

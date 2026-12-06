@@ -30,7 +30,11 @@ async function apiFetch(url, opts = {}) {
 }
 
 function fmtPct(v) {
-  return v == null ? "--" : `${v.toFixed(1)}%`;
+  return v == null || Number.isNaN(Number(v)) ? "--" : `${Number(v).toFixed(1)}%`;
+}
+
+function fmtNum(v, digits = 2) {
+  return v == null || Number.isNaN(Number(v)) ? "--" : Number(v).toFixed(digits);
 }
 
 function fmtBytes(bytes) {
@@ -204,7 +208,7 @@ function renderAdminView() {
           <div class="metric-box"><div class="metric-label">CPU</div><div class="metric-val">${fmtPct(m?.cpu_avg_pct)}</div></div>
           <div class="metric-box"><div class="metric-label">Mem</div><div class="metric-val">${fmtPct(m?.mem_avg_pct)}</div></div>
           <div class="metric-box"><div class="metric-label">Disk</div><div class="metric-val">${fmtPct(m?.disk_avg_pct)}</div></div>
-          <div class="metric-box"><div class="metric-label">Load1</div><div class="metric-val">${m ? m.load1_avg.toFixed(2) : "--"}</div></div>
+          <div class="metric-box"><div class="metric-label">Load1</div><div class="metric-val">${fmtNum(m?.load1_avg, 2)}</div></div>
         </div>
         <div class="small">Net: ↓ ${fmtBytes(m?.net_rx_rate || 0)}/s · ↑ ${fmtBytes(m?.net_tx_rate || 0)}/s</div>
         <div class="small" style="margin-top:6px;">Traffic: ${quotaText}</div>

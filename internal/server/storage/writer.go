@@ -32,20 +32,20 @@ type NodeRecord struct {
 
 // MetricPoint represents a single aggregated host telemetry sample to persist.
 type MetricPoint struct {
-	NodeID         string
-	TS             int64
-	CPUAvgPct      float64
-	CPUMaxPct      float64
-	MemAvgPct      float64
-	MemMaxPct      float64
-	DiskAvgPct     float64
-	DiskMaxPct     float64
-	Load1Avg       float64
-	NetRxRate      float64
-	NetTxRate      float64
-	HasRawCounters bool
-	RawRxBytes     uint64
-	RawTxBytes     uint64
+	NodeID         string  `json:"node_id"`
+	TS             int64   `json:"ts"`
+	CPUAvgPct      float64 `json:"cpu_avg_pct"`
+	CPUMaxPct      float64 `json:"cpu_max_pct"`
+	MemAvgPct      float64 `json:"mem_avg_pct"`
+	MemMaxPct      float64 `json:"mem_max_pct"`
+	DiskAvgPct     float64 `json:"disk_avg_pct"`
+	DiskMaxPct     float64 `json:"disk_max_pct"`
+	Load1Avg       float64 `json:"load1_avg"`
+	NetRxRate      float64 `json:"net_rx_rate"`
+	NetTxRate      float64 `json:"net_tx_rate"`
+	HasRawCounters bool    `json:"-"`
+	RawRxBytes     uint64  `json:"-"`
+	RawTxBytes     uint64  `json:"-"`
 }
 
 type writeRequest struct {
