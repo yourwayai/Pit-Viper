@@ -43,6 +43,9 @@ type NodeSummary struct {
 	PublicAlias       string       `json:"public_alias,omitempty"`
 	PublicRegion      string       `json:"public_region,omitempty"`
 	PublicSortOrder   int          `json:"public_sort_order"`
+	CPUCores          int          `json:"cpu_cores"`
+	MemTotalBytes     uint64       `json:"mem_total_bytes"`
+	DiskTotalBytes    uint64       `json:"disk_total_bytes"`
 	LastSeenTS        int64        `json:"last_seen_ts"`
 	CreatedTS         int64        `json:"created_ts"`
 	LatestMetric      *MetricPoint `json:"latest_metric,omitempty"`
@@ -164,7 +167,8 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 		SELECT
 			n.id, n.name, n.report_interval_sec, n.billing_reset_day, n.billing_mode,
 			n.traffic_quota_bytes, n.public_enabled, COALESCE(n.public_alias, ''),
-			n.public_region, n.public_sort_order, n.last_seen_ts, n.created_ts,
+			n.public_region, n.public_sort_order, n.cpu_cores, n.mem_total_bytes, n.disk_total_bytes,
+			n.last_seen_ts, n.created_ts,
 			m.ts, m.cpu_avg_pct, m.cpu_max_pct, m.mem_avg_pct, m.mem_max_pct,
 			m.disk_avg_pct, m.disk_max_pct, m.load1_avg, m.net_rx_rate, m.net_tx_rate
 		FROM nodes n
@@ -189,7 +193,8 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 		if err := rows.Scan(
 			&item.ID, &item.Name, &item.ReportIntervalSec, &item.BillingResetDay, &item.BillingMode,
 			&item.TrafficQuotaBytes, &pubEnabled, &item.PublicAlias,
-			&item.PublicRegion, &item.PublicSortOrder, &item.LastSeenTS, &item.CreatedTS,
+			&item.PublicRegion, &item.PublicSortOrder, &item.CPUCores, &item.MemTotalBytes, &item.DiskTotalBytes,
+			&item.LastSeenTS, &item.CreatedTS,
 			&mTS, &cpuAvg, &cpuMax, &memAvg, &memMax,
 			&diskAvg, &diskMax, &load1, &rxRate, &txRate,
 		); err != nil {

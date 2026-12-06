@@ -135,8 +135,54 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, SchemaDDL); err != nil {
 		return fmt.Errorf("apply schema ddl: %w", err)
 	}
+	if err := ensureNodeHardwareColumns(ctx, db); err != nil {
+		return err
+	}
 	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO public_status_config (id) VALUES (1);`); err != nil {
 		return fmt.Errorf("seed public_status_config: %w", err)
+	}
+	return nil
+}
+
+func ensureNodeHardwareColumns(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(nodes);`)
+	if err != nil {
+		return fmt.Errorf("inspect nodes columns: %w", err)
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	migrations := []struct {
+		col string
+		ddl string
+	}{
+		{"cpu_cores", `ALTER TABLE nodes ADD COLUMN cpu_cores INTEGER NOT NULL DEFAULT 0;`},
+		{"mem_total_bytes", `ALTER TABLE nodes ADD COLUMN mem_total_bytes INTEGER NOT NULL DEFAULT 0;`},
+		{"disk_total_bytes", `ALTER TABLE nodes ADD COLUMN disk_total_bytes INTEGER NOT NULL DEFAULT 0;`},
+	}
+	for _, m := range migrations {
+		if existing[m.col] {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, m.ddl); err != nil {
+			return fmt.Errorf("migrate nodes.%s: %w", m.col, err)
+		}
 	}
 	return nil
 }

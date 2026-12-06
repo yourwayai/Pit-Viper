@@ -40,6 +40,17 @@ func ParseProcStat(data []byte) (CPUJiffies, bool) {
 	return CPUJiffies{}, false
 }
 
+// ParseProcStatCores counts logical CPU entries (cpu0, cpu1, ...) in /proc/stat.
+func ParseProcStatCores(data []byte) int {
+	cores := 0
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if len(line) >= 4 && line[0] == 'c' && line[1] == 'p' && line[2] == 'u' && line[3] >= '0' && line[3] <= '9' {
+			cores++
+		}
+	}
+	return cores
+}
+
 // ComputeCPUPct calculates CPU utilization percentage from two consecutive /proc/stat samples.
 func ComputeCPUPct(prev, curr CPUJiffies) float64 {
 	if curr.Total <= prev.Total {

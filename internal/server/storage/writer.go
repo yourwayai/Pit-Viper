@@ -34,12 +34,15 @@ type NodeRecord struct {
 type MetricPoint struct {
 	NodeID         string  `json:"node_id"`
 	TS             int64   `json:"ts"`
+	CPUCores       int     `json:"-"`
 	CPUAvgPct      float64 `json:"cpu_avg_pct"`
 	CPUMaxPct      float64 `json:"cpu_max_pct"`
 	MemAvgPct      float64 `json:"mem_avg_pct"`
 	MemMaxPct      float64 `json:"mem_max_pct"`
+	MemTotalBytes  uint64  `json:"-"`
 	DiskAvgPct     float64 `json:"disk_avg_pct"`
 	DiskMaxPct     float64 `json:"disk_max_pct"`
+	DiskTotalBytes uint64  `json:"-"`
 	Load1Avg       float64 `json:"load1_avg"`
 	NetRxRate      float64 `json:"net_rx_rate"`
 	NetTxRate      float64 `json:"net_tx_rate"`
@@ -209,7 +212,12 @@ func (s *Store) flushMetricBatch(ctx context.Context, batch []writeRequest) erro
 		defer func() { _ = insertMetricStmt.Close() }()
 
 		updateSeenStmt, err := tx.PrepareContext(ctx, `
-			UPDATE nodes SET last_seen_ts = MAX(last_seen_ts, ?) WHERE id = ?
+			UPDATE nodes SET
+				last_seen_ts = MAX(last_seen_ts, ?),
+				cpu_cores = CASE WHEN ? > 0 THEN ? ELSE cpu_cores END,
+				mem_total_bytes = CASE WHEN ? > 0 THEN ? ELSE mem_total_bytes END,
+				disk_total_bytes = CASE WHEN ? > 0 THEN ? ELSE disk_total_bytes END
+			WHERE id = ?
 		`)
 		if err != nil {
 			return err
@@ -227,7 +235,13 @@ func (s *Store) flushMetricBatch(ctx context.Context, batch []writeRequest) erro
 			); err != nil {
 				return err
 			}
-			if _, err := updateSeenStmt.ExecContext(ctx, pt.TS, pt.NodeID); err != nil {
+			if _, err := updateSeenStmt.ExecContext(ctx,
+				pt.TS,
+				pt.CPUCores, pt.CPUCores,
+				int64(pt.MemTotalBytes), int64(pt.MemTotalBytes),
+				int64(pt.DiskTotalBytes), int64(pt.DiskTotalBytes),
+				pt.NodeID,
+			); err != nil {
 				return err
 			}
 			if pt.HasRawCounters {

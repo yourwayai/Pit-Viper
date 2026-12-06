@@ -195,6 +195,15 @@ function renderAdminView() {
       : `${fmtBytes(totalUsed)} (Reset day ${n.billing_reset_day})`;
     const barPct = n.traffic_used_pct != null ? Math.min(100, n.traffic_used_pct) : 0;
 
+    const memUsedText = (m && n.mem_total_bytes > 0)
+      ? `${fmtBytes((m.mem_avg_pct / 100) * n.mem_total_bytes)} / ${fmtBytes(n.mem_total_bytes)}`
+      : (m ? `peak ${fmtPct(m.mem_max_pct)}` : "--");
+    const diskUsedText = (m && n.disk_total_bytes > 0)
+      ? `${fmtBytes((m.disk_avg_pct / 100) * n.disk_total_bytes)} / ${fmtBytes(n.disk_total_bytes)}`
+      : (m ? `peak ${fmtPct(m.disk_max_pct)}` : "--");
+    const cpuSubText = m ? `peak ${fmtPct(m.cpu_max_pct)}` : "--";
+    const loadSubText = n.cpu_cores > 0 ? `${n.cpu_cores} vCPU` : "--";
+
     return `
       <div class="card clickable" data-node-id="${escapeHTML(n.id)}">
         <div class="card-head">
@@ -205,10 +214,10 @@ function renderAdminView() {
           <span class="badge ${n.online ? "online" : "offline"}">${n.online ? "Online" : "Offline"}</span>
         </div>
         <div class="metrics-row">
-          <div class="metric-box"><div class="metric-label">CPU</div><div class="metric-val">${fmtPct(m?.cpu_avg_pct)}</div></div>
-          <div class="metric-box"><div class="metric-label">Mem</div><div class="metric-val">${fmtPct(m?.mem_avg_pct)}</div></div>
-          <div class="metric-box"><div class="metric-label">Disk</div><div class="metric-val">${fmtPct(m?.disk_avg_pct)}</div></div>
-          <div class="metric-box"><div class="metric-label">Load1</div><div class="metric-val">${fmtNum(m?.load1_avg, 2)}</div></div>
+          <div class="metric-box"><div class="metric-label">CPU</div><div class="metric-val">${fmtPct(m?.cpu_avg_pct)}</div><div class="metric-sub">${cpuSubText}</div></div>
+          <div class="metric-box"><div class="metric-label">Mem</div><div class="metric-val">${fmtPct(m?.mem_avg_pct)}</div><div class="metric-sub">${memUsedText}</div></div>
+          <div class="metric-box"><div class="metric-label">Disk</div><div class="metric-val">${fmtPct(m?.disk_avg_pct)}</div><div class="metric-sub">${diskUsedText}</div></div>
+          <div class="metric-box"><div class="metric-label">Load1</div><div class="metric-val">${fmtNum(m?.load1_avg, 2)}</div><div class="metric-sub">${loadSubText}</div></div>
         </div>
         <div class="small">Net: ↓ ${fmtBytes(m?.net_rx_rate || 0)}/s · ↑ ${fmtBytes(m?.net_tx_rate || 0)}/s</div>
         <div class="small" style="margin-top:6px;">Traffic: ${quotaText}</div>
@@ -224,6 +233,9 @@ function renderAdminView() {
   if (state.selectedNodeId) {
     const node = state.nodes.find((x) => x.id === state.selectedNodeId);
     if (node) {
+      const cpuPeak = Math.max(0, ...state.selectedMetrics.map((x) => x.cpu_max_pct || 0));
+      const memPeak = Math.max(0, ...state.selectedMetrics.map((x) => x.mem_max_pct || 0));
+      const diskPeak = Math.max(0, ...state.selectedMetrics.map((x) => x.disk_max_pct || 0));
       detailHTML = `
         <div class="card chart-panel">
           <div class="card-head">
@@ -231,9 +243,9 @@ function renderAdminView() {
             <button id="btn-close-detail">Close</button>
           </div>
           <div class="charts-grid">
-            <div><div class="small">CPU Avg %</div>${renderSparkline(state.selectedMetrics.map((x) => x.cpu_avg_pct), "#58a6ff", 100)}</div>
-            <div><div class="small">Memory Avg %</div>${renderSparkline(state.selectedMetrics.map((x) => x.mem_avg_pct), "#56d364", 100)}</div>
-            <div><div class="small">Disk Avg %</div>${renderSparkline(state.selectedMetrics.map((x) => x.disk_avg_pct), "#d29922", 100)}</div>
+            <div><div class="small">CPU Avg % (dashed peak: ${fmtPct(cpuPeak)})</div>${renderSparkline(state.selectedMetrics.map((x) => x.cpu_avg_pct), state.selectedMetrics.map((x) => x.cpu_max_pct), "#58a6ff", 100)}</div>
+            <div><div class="small">Memory Avg % (dashed peak: ${fmtPct(memPeak)})</div>${renderSparkline(state.selectedMetrics.map((x) => x.mem_avg_pct), state.selectedMetrics.map((x) => x.mem_max_pct), "#56d364", 100)}</div>
+            <div><div class="small">Disk Avg % (dashed peak: ${fmtPct(diskPeak)})</div>${renderSparkline(state.selectedMetrics.map((x) => x.disk_avg_pct), state.selectedMetrics.map((x) => x.disk_max_pct), "#d29922", 100)}</div>
           </div>
         </div>
       `;
@@ -265,18 +277,23 @@ function renderAdminView() {
   if (closeBtn) closeBtn.onclick = () => { state.selectedNodeId = null; render(); };
 }
 
-function renderSparkline(values, color, fixedMax) {
+function renderSparkline(values, peakValues, color, fixedMax) {
   if (!values || values.length === 0) {
     return `<svg class="spark" viewBox="0 0 300 100"><text x="12" y="55" fill="#8b9bb4" font-size="12">No data yet</text></svg>`;
   }
-  const maxVal = fixedMax || Math.max(1, ...values);
-  const step = values.length > 1 ? 300 / (values.length - 1) : 300;
-  const pts = values.map((v, i) => {
-    const x = (i * step).toFixed(1);
-    const y = (95 - (Math.max(0, v) / maxVal) * 85).toFixed(1);
-    return `${x},${y}`;
-  }).join(" ");
-  return `<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none"><polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}" /></svg>`;
+  const maxVal = fixedMax || Math.max(1, ...values, ...(peakValues || []));
+  const toPoints = (arr) => {
+    const step = arr.length > 1 ? 300 / (arr.length - 1) : 300;
+    return arr.map((v, i) => {
+      const x = (i * step).toFixed(1);
+      const y = (95 - (Math.max(0, v || 0) / maxVal) * 85).toFixed(1);
+      return `${x},${y}`;
+    }).join(" ");
+  };
+  const peakLine = peakValues && peakValues.length === values.length
+    ? `<polyline fill="none" stroke="${color}" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="4 3" points="${toPoints(peakValues)}" />`
+    : "";
+  return `<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none">${peakLine}<polyline fill="none" stroke="${color}" stroke-width="2" points="${toPoints(values)}" /></svg>`;
 }
 
 function renderPublicView() {

@@ -35,6 +35,9 @@ func (c *LinuxHostCollector) Sample(ctx context.Context) (HostSample, error) {
 	out := HostSample{TS: now}
 
 	if data, err := c.readProcFile("/proc/stat"); err == nil {
+		if cores := ParseProcStatCores(data); cores > 0 {
+			out.CPUCores = cores
+		}
 		if jiffies, ok := ParseProcStat(data); ok {
 			if c.hasPrev {
 				out.CPUPct = ComputeCPUPct(c.prevCPU, jiffies)

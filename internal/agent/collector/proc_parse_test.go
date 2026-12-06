@@ -13,6 +13,9 @@ func TestParseProcStatAndCPUDelta(t *testing.T) {
 	if !ok {
 		t.Fatal("expected ParseProcStat sample1 to succeed")
 	}
+	if cores := ParseProcStatCores(sample1); cores != 1 {
+		t.Fatalf("expected 1 CPU core, got %d", cores)
+	}
 	j2, ok := ParseProcStat(sample2)
 	if !ok {
 		t.Fatal("expected ParseProcStat sample2 to succeed")

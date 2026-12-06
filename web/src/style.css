@@ -62,6 +62,7 @@ button.danger { color: var(--red); }
 .metric-box { background: var(--panel-alt); border-radius: 8px; padding: 8px; }
 .metric-label { font-size: 0.72rem; color: var(--muted); }
 .metric-val { font-size: 0.95rem; font-weight: 600; }
+.metric-sub { font-size: 0.68rem; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .bar-wrap { background: var(--panel-alt); border-radius: 999px; height: 8px; overflow: hidden; margin-top: 6px; }
 .bar-fill { height: 100%; background: var(--blue); }

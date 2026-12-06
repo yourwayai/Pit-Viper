@@ -18,20 +18,23 @@ func applyRuntimeTuning() {}
 
 func sendSummary(ctx context.Context, client *transport.Client, now time.Time, summary aggregator.WindowSummary) error {
 	payloadBytes, err := json.Marshal(protocol.MetricReportPayload{
-		TS:          now.Unix(),
-		SampleCount: summary.SampleCount,
-		CPUAvgPct:   summary.CPUAvgPct,
-		CPUMaxPct:   summary.CPUMaxPct,
-		MemAvgPct:   summary.MemAvgPct,
-		MemMaxPct:   summary.MemMaxPct,
-		DiskAvgPct:  summary.DiskAvgPct,
-		DiskMaxPct:  summary.DiskMaxPct,
-		Load1Avg:    summary.Load1Avg,
-		Load1Max:    summary.Load1Max,
-		NetRxRate:   summary.NetRxRate,
-		NetTxRate:   summary.NetTxRate,
-		RawRxBytes:  summary.NetRxBytes,
-		RawTxBytes:  summary.NetTxBytes,
+		TS:             now.Unix(),
+		SampleCount:    summary.SampleCount,
+		CPUCores:       summary.CPUCores,
+		CPUAvgPct:      summary.CPUAvgPct,
+		CPUMaxPct:      summary.CPUMaxPct,
+		MemAvgPct:      summary.MemAvgPct,
+		MemMaxPct:      summary.MemMaxPct,
+		MemTotalBytes:  summary.MemTotalBytes,
+		DiskAvgPct:     summary.DiskAvgPct,
+		DiskMaxPct:     summary.DiskMaxPct,
+		DiskTotalBytes: summary.DiskTotalBytes,
+		Load1Avg:       summary.Load1Avg,
+		Load1Max:       summary.Load1Max,
+		NetRxRate:      summary.NetRxRate,
+		NetTxRate:      summary.NetTxRate,
+		RawRxBytes:     summary.NetRxBytes,
+		RawTxBytes:     summary.NetTxBytes,
 	})
 	if err != nil {
 		return err

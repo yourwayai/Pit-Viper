@@ -18,20 +18,23 @@ type Envelope struct {
 
 // MetricReportPayload is the aggregated host telemetry report sent by agents.
 type MetricReportPayload struct {
-	TS          int64   `json:"ts"`
-	SampleCount int     `json:"sample_count"`
-	CPUAvgPct   float64 `json:"cpu_avg_pct"`
-	CPUMaxPct   float64 `json:"cpu_max_pct"`
-	MemAvgPct   float64 `json:"mem_avg_pct"`
-	MemMaxPct   float64 `json:"mem_max_pct"`
-	DiskAvgPct  float64 `json:"disk_avg_pct"`
-	DiskMaxPct  float64 `json:"disk_max_pct"`
-	Load1Avg    float64 `json:"load1_avg"`
-	Load1Max    float64 `json:"load1_max"`
-	NetRxRate   float64 `json:"net_rx_rate"`
-	NetTxRate   float64 `json:"net_tx_rate"`
-	RawRxBytes  uint64  `json:"raw_rx_bytes"`
-	RawTxBytes  uint64  `json:"raw_tx_bytes"`
+	TS             int64   `json:"ts"`
+	SampleCount    int     `json:"sample_count"`
+	CPUCores       int     `json:"cpu_cores,omitempty"`
+	CPUAvgPct      float64 `json:"cpu_avg_pct"`
+	CPUMaxPct      float64 `json:"cpu_max_pct"`
+	MemAvgPct      float64 `json:"mem_avg_pct"`
+	MemMaxPct      float64 `json:"mem_max_pct"`
+	MemTotalBytes  uint64  `json:"mem_total_bytes,omitempty"`
+	DiskAvgPct     float64 `json:"disk_avg_pct"`
+	DiskMaxPct     float64 `json:"disk_max_pct"`
+	DiskTotalBytes uint64  `json:"disk_total_bytes,omitempty"`
+	Load1Avg       float64 `json:"load1_avg"`
+	Load1Max       float64 `json:"load1_max"`
+	NetRxRate      float64 `json:"net_rx_rate"`
+	NetTxRate      float64 `json:"net_tx_rate"`
+	RawRxBytes     uint64  `json:"raw_rx_bytes"`
+	RawTxBytes     uint64  `json:"raw_tx_bytes"`
 }
 
 // DownlinkCommand represents a validated read-only server-to-agent instruction.
