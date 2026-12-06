@@ -49,21 +49,35 @@ func NewClient(serverURL, nodeID, secret string) *Client {
 }
 
 // PostMetricSummary serializes summary without reflection and POSTs it to /agent/report.
-func (c *Client) PostMetricSummary(ctx context.Context, now time.Time, s aggregator.WindowSummary) error {
+func (c *Client) PostMetricSummary(ctx context.Context, now time.Time, s aggregator.WindowSummary, probeRevision int64) (*protocol.UpdateProbesPayload, error) {
+	ts := now.Unix()
+	c.encodeMetricEnvelope(ts, s, probeRevision)
+	return c.sendBody(ctx, ts)
+}
+
+// PostProbeResults serializes probe results without reflection and POSTs them to /agent/report.
+func (c *Client) PostProbeResults(ctx context.Context, now time.Time, results []protocol.ProbeResultItem) (*protocol.UpdateProbesPayload, error) {
+	if len(results) == 0 {
+		return nil, nil
+	}
+	ts := now.Unix()
+	c.encodeProbeEnvelope(ts, results)
+	return c.sendBody(ctx, ts)
+}
+
+func (c *Client) sendBody(ctx context.Context, ts int64) (*protocol.UpdateProbesPayload, error) {
 	if c.addr == "" {
-		return errors.New("invalid server URL")
+		return nil, errors.New("invalid server URL")
 	}
 
-	ts := now.Unix()
-	c.encodeMetricEnvelope(ts, s)
 	body := c.bodyBuf.Bytes()
 	if len(body) > protocol.MaxAgentPayloadBytes {
-		return errors.New("payload exceeds 1 MiB")
+		return nil, errors.New("payload exceeds 1 MiB")
 	}
 
 	nonce, err := randomHexNonce(16)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reqPath := c.basePath + protocol.AgentReportPath
 	canonical := protocol.CanonicalString("POST", reqPath, c.nodeID, ts, nonce, body)
@@ -83,27 +97,82 @@ func (c *Client) PostMetricSummary(ctx context.Context, now time.Time, s aggrega
 		conn, err = dialer.DialContext(ctx, "tcp", c.addr)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
 
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	if _, err := conn.Write(c.reqBuf.Bytes()); err != nil {
-		return err
+		return nil, err
 	}
 
-	reader := bufio.NewReaderSize(io.LimitReader(conn, 8192), 1024)
+	reader := bufio.NewReaderSize(io.LimitReader(conn, 256<<10), 2048)
 	statusLine, err := reader.ReadString('\n')
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !strings.Contains(statusLine, " 200 ") {
-		return errors.New("server returned non-200 status: " + strings.TrimSpace(statusLine))
+		return nil, errors.New("server returned non-200 status: " + strings.TrimSpace(statusLine))
 	}
-	return nil
+	for {
+		line, hErr := reader.ReadString('\n')
+		if hErr != nil || line == "\r\n" || line == "\n" {
+			break
+		}
+	}
+	respBody, _ := io.ReadAll(reader)
+	if upd, ok := extractUpdateProbes(respBody); ok {
+		return upd, nil
+	}
+	return nil, nil
 }
 
-func (c *Client) encodeMetricEnvelope(ts int64, s aggregator.WindowSummary) {
+func (c *Client) encodeProbeEnvelope(ts int64, results []protocol.ProbeResultItem) {
+	b := &c.bodyBuf
+	b.Reset()
+	b.WriteString(`{"v":1,"type":"probe_result","ts":`)
+	b.Write(strconv.AppendInt(nil, ts, 10))
+	b.WriteString(`,"payload":{"results":[`)
+	for i, r := range results {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"probe_id":`)
+		appendJSONString(b, r.ProbeID)
+		b.WriteString(`,"ts":`)
+		b.Write(strconv.AppendInt(nil, r.TS, 10))
+		b.WriteString(`,"ok":`)
+		if r.OK {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
+		b.WriteString(`,"latency_ms":`)
+		b.Write(strconv.AppendInt(nil, r.LatencyMS, 10))
+		if r.TLSExpireDays != nil {
+			b.WriteString(`,"tls_expire_days":`)
+			b.Write(strconv.AppendInt(nil, int64(*r.TLSExpireDays), 10))
+		}
+		b.WriteByte('}')
+	}
+	b.WriteString(`]}}`)
+}
+
+func appendJSONString(b *bytes.Buffer, s string) {
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch == '"' || ch == '\\' {
+			b.WriteByte('\\')
+		}
+		if ch >= 0x20 {
+			b.WriteByte(ch)
+		}
+	}
+	b.WriteByte('"')
+}
+
+func (c *Client) encodeMetricEnvelope(ts int64, s aggregator.WindowSummary, probeRevision int64) {
 	b := &c.bodyBuf
 	b.Reset()
 	b.WriteString(`{"v":1,"type":"metric_report","ts":`)
@@ -112,18 +181,13 @@ func (c *Client) encodeMetricEnvelope(ts int64, s aggregator.WindowSummary) {
 	b.Write(strconv.AppendInt(nil, ts, 10))
 	b.WriteString(`,"sample_count":`)
 	b.Write(strconv.AppendInt(nil, int64(s.SampleCount), 10))
+	if probeRevision > 0 {
+		b.WriteString(`,"probe_revision":`)
+		b.Write(strconv.AppendInt(nil, probeRevision, 10))
+	}
 	if s.OSInfo != "" {
-		b.WriteString(`,"os_info":"`)
-		for i := 0; i < len(s.OSInfo); i++ {
-			ch := s.OSInfo[i]
-			if ch == '"' || ch == '\\' {
-				b.WriteByte('\\')
-			}
-			if ch >= 0x20 {
-				b.WriteByte(ch)
-			}
-		}
-		b.WriteByte('"')
+		b.WriteString(`,"os_info":`)
+		appendJSONString(b, s.OSInfo)
 	}
 	b.WriteString(`,"cpu_cores":`)
 	b.Write(strconv.AppendInt(nil, int64(s.CPUCores), 10))

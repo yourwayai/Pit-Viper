@@ -12,6 +12,7 @@ import (
 	"github.com/yourwayai/Pit-Viper/internal/agent/aggregator"
 	"github.com/yourwayai/Pit-Viper/internal/agent/collector"
 	"github.com/yourwayai/Pit-Viper/internal/agent/transport"
+	"github.com/yourwayai/Pit-Viper/internal/protocol"
 )
 
 var (
@@ -41,6 +42,8 @@ func main() {
 	// Prime baseline CPU and NIC deltas before entering the 1s loop.
 	_, _ = hostCollector.Sample(ctx)
 
+	probeSched := collector.NewProbeScheduler(collector.NewProbeRunner())
+
 	var agg aggregator.WindowAggregator
 	log.Printf("pit-viper-agent (%s, %s, %s) started (report_interval=%s)", agentFlavor, version, commit, reportInterval)
 
@@ -48,6 +51,17 @@ func main() {
 	defer sampleTicker.Stop()
 	reportTicker := time.NewTicker(reportInterval)
 	defer reportTicker.Stop()
+	probeTicker := time.NewTicker(5 * time.Second)
+	defer probeTicker.Stop()
+
+	applyProbes := func(upd *protocol.UpdateProbesPayload) {
+		if upd == nil {
+			return
+		}
+		if err := probeSched.ApplyUpdate(*upd); err != nil {
+			log.Printf("probe config rejected: %v", err)
+		}
+	}
 
 	for {
 		select {
@@ -65,9 +79,26 @@ func main() {
 			if !ok || client == nil {
 				continue
 			}
-			if err := sendSummary(ctx, client, now, summary); err != nil {
+			upd, err := sendSummary(ctx, client, now, summary, probeSched.Revision())
+			if err != nil {
 				log.Printf("report error: %v", err)
+				continue
 			}
+			applyProbes(upd)
+		case now := <-probeTicker.C:
+			if client == nil {
+				continue
+			}
+			results := probeSched.RunDue(ctx, now)
+			if len(results) == 0 {
+				continue
+			}
+			upd, err := sendProbeResults(ctx, client, now, results)
+			if err != nil {
+				log.Printf("probe report error: %v", err)
+				continue
+			}
+			applyProbes(upd)
 		}
 	}
 }

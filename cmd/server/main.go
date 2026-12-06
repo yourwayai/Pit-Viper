@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yourwayai/Pit-Viper/internal/protocol"
+	"github.com/yourwayai/Pit-Viper/internal/server/alert"
 	"github.com/yourwayai/Pit-Viper/internal/server/api"
 	"github.com/yourwayai/Pit-Viper/internal/server/config"
 	"github.com/yourwayai/Pit-Viper/internal/server/crypto"
@@ -73,15 +74,19 @@ func main() {
 	}
 
 	nonceStore := protocol.NewNonceStore(protocol.NonceTTL)
+	dispatcher := alert.NewDispatcher()
+	alertEngine := alert.NewEngine(store, cipher, dispatcher)
 
 	go runMaintenanceLoop(ctx, store, nonceStore)
+	go runAlertLoop(ctx, alertEngine)
 
 	handler := api.NewRouter(api.Options{
-		WebFS:         webFS,
-		Store:         store,
-		Cipher:        cipher,
-		AdminPassword: adminPassword,
-		NonceStore:    nonceStore,
+		WebFS:           webFS,
+		Store:           store,
+		Cipher:          cipher,
+		AdminPassword:   adminPassword,
+		NonceStore:      nonceStore,
+		AlertDispatcher: dispatcher,
 	})
 
 	srv := &http.Server{
@@ -121,8 +126,29 @@ func runMaintenanceLoop(ctx context.Context, store *storage.Store, nonces *proto
 			if err := store.DeleteExpiredSessions(mCtx, now.Unix()); err != nil {
 				log.Printf("maintenance session prune error: %v", err)
 			}
+			if err := store.PruneOldProbeResults(mCtx, now.Add(-7*24*time.Hour).Unix()); err != nil {
+				log.Printf("maintenance probe prune error: %v", err)
+			}
 			cancel()
 			nonces.Prune(now)
+		}
+	}
+}
+
+func runAlertLoop(ctx context.Context, engine *alert.Engine) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			evalCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			if err := engine.EvaluateOnce(evalCtx, now); err != nil {
+				log.Printf("alert evaluation error: %v", err)
+			}
+			cancel()
 		}
 	}
 }

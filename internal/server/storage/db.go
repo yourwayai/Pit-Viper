@@ -140,6 +140,7 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 		{"cpu_cores", `ALTER TABLE nodes ADD COLUMN cpu_cores INTEGER NOT NULL DEFAULT 0;`},
 		{"mem_total_bytes", `ALTER TABLE nodes ADD COLUMN mem_total_bytes INTEGER NOT NULL DEFAULT 0;`},
 		{"disk_total_bytes", `ALTER TABLE nodes ADD COLUMN disk_total_bytes INTEGER NOT NULL DEFAULT 0;`},
+		{"probe_revision", `ALTER TABLE nodes ADD COLUMN probe_revision INTEGER NOT NULL DEFAULT 0;`},
 	}); err != nil {
 		return err
 	}

@@ -16,10 +16,11 @@ const agentFlavor = "standard"
 
 func applyRuntimeTuning() {}
 
-func sendSummary(ctx context.Context, client *transport.Client, now time.Time, summary aggregator.WindowSummary) error {
+func sendSummary(ctx context.Context, client *transport.Client, now time.Time, summary aggregator.WindowSummary, probeRev int64) (*protocol.UpdateProbesPayload, error) {
 	payloadBytes, err := json.Marshal(protocol.MetricReportPayload{
 		TS:              now.Unix(),
 		SampleCount:     summary.SampleCount,
+		ProbeRevision:   probeRev,
 		OSInfo:          summary.OSInfo,
 		CPUCores:        summary.CPUCores,
 		CPUAvgPct:       summary.CPUAvgPct,
@@ -55,7 +56,7 @@ func sendSummary(ctx context.Context, client *transport.Client, now time.Time, s
 		RawTxBytes:      summary.NetTxBytes,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	env := protocol.Envelope{
 		Version: protocol.ProtocolVersion,
@@ -63,6 +64,47 @@ func sendSummary(ctx context.Context, client *transport.Client, now time.Time, s
 		TS:      now.Unix(),
 		Payload: payloadBytes,
 	}
-	_, err = client.PostReport(ctx, env)
-	return err
+	resp, err := client.PostReport(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	return extractCommandProbeUpdate(resp.Commands), nil
+}
+
+func sendProbeResults(ctx context.Context, client *transport.Client, now time.Time, results []protocol.ProbeResultItem) (*protocol.UpdateProbesPayload, error) {
+	if len(results) == 0 {
+		return nil, nil
+	}
+	payloadBytes, err := json.Marshal(protocol.ProbeResultBatchPayload{Results: results})
+	if err != nil {
+		return nil, err
+	}
+	env := protocol.Envelope{
+		Version: protocol.ProtocolVersion,
+		Type:    protocol.MsgProbeResult,
+		TS:      now.Unix(),
+		Payload: payloadBytes,
+	}
+	resp, err := client.PostReport(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	return extractCommandProbeUpdate(resp.Commands), nil
+}
+
+func extractCommandProbeUpdate(commands []protocol.DownlinkCommand) *protocol.UpdateProbesPayload {
+	for _, cmd := range commands {
+		if cmd.Type != protocol.CmdUpdateProbes {
+			continue
+		}
+		var p protocol.UpdateProbesPayload
+		if err := json.Unmarshal(cmd.Payload, &p); err != nil {
+			continue
+		}
+		if err := p.ValidateAndClamp(); err != nil {
+			continue
+		}
+		return &p
+	}
+	return nil
 }

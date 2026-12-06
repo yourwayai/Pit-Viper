@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yourwayai/Pit-Viper/internal/protocol"
+	"github.com/yourwayai/Pit-Viper/internal/server/alert"
 	"github.com/yourwayai/Pit-Viper/internal/server/crypto"
 	"github.com/yourwayai/Pit-Viper/internal/server/storage"
 )
@@ -72,6 +73,7 @@ type Options struct {
 	Cipher          *crypto.Cipher
 	AdminPassword   string
 	NonceStore      *protocol.NonceStore
+	AlertDispatcher *alert.Dispatcher
 	LoginRateLimit  int
 	PublicRateLimit int
 	PublicEnabled   bool
@@ -87,13 +89,14 @@ type publicCacheState struct {
 }
 
 type server struct {
-	opts          Options
-	adminPassHash [32]byte
-	nonceStore    *protocol.NonceStore
-	loginLimiter  *ipRateLimiter
-	publicLimiter *ipRateLimiter
-	publicCache   publicCacheState
-	now           func() time.Time
+	opts            Options
+	adminPassHash   [32]byte
+	nonceStore      *protocol.NonceStore
+	alertDispatcher *alert.Dispatcher
+	loginLimiter    *ipRateLimiter
+	publicLimiter   *ipRateLimiter
+	publicCache     publicCacheState
+	now             func() time.Time
 }
 
 // NewRouter builds the unified HTTP handler for pit-viper-server.
@@ -110,14 +113,19 @@ func NewRouter(opts Options) http.Handler {
 	if pubLimit <= 0 {
 		pubLimit = 60
 	}
+	dispatcher := opts.AlertDispatcher
+	if dispatcher == nil {
+		dispatcher = alert.NewDispatcher()
+	}
 
 	s := &server{
-		opts:          opts,
-		adminPassHash: sha256.Sum256([]byte(opts.AdminPassword)),
-		nonceStore:    nonces,
-		loginLimiter:  newIPRateLimiter(loginLimit, time.Minute),
-		publicLimiter: newIPRateLimiter(pubLimit, time.Minute),
-		now:           time.Now,
+		opts:            opts,
+		adminPassHash:   sha256.Sum256([]byte(opts.AdminPassword)),
+		nonceStore:      nonces,
+		alertDispatcher: dispatcher,
+		loginLimiter:    newIPRateLimiter(loginLimit, time.Minute),
+		publicLimiter:   newIPRateLimiter(pubLimit, time.Minute),
+		now:             time.Now,
 	}
 
 	mux := http.NewServeMux()
@@ -144,6 +152,22 @@ func NewRouter(opts Options) http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/rotate-secret", s.requireAdmin(s.handleRotateNodeSecret))
 	mux.HandleFunc("DELETE /api/v1/admin/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
 	mux.HandleFunc("GET /api/v1/admin/nodes/{id}/metrics", s.requireAdmin(s.handleNodeMetrics))
+	mux.HandleFunc("GET /api/v1/admin/probes", s.requireAdmin(s.handleListProbes))
+	mux.HandleFunc("POST /api/v1/admin/probes", s.requireAdmin(s.handleCreateProbe))
+	mux.HandleFunc("PATCH /api/v1/admin/probes/{id}", s.requireAdmin(s.handlePatchProbe))
+	mux.HandleFunc("DELETE /api/v1/admin/probes/{id}", s.requireAdmin(s.handleDeleteProbe))
+	mux.HandleFunc("GET /api/v1/admin/probes/{id}/results", s.requireAdmin(s.handleProbeResults))
+	mux.HandleFunc("GET /api/v1/admin/alerts/channels", s.requireAdmin(s.handleListAlertChannels))
+	mux.HandleFunc("POST /api/v1/admin/alerts/channels", s.requireAdmin(s.handleCreateAlertChannel))
+	mux.HandleFunc("PATCH /api/v1/admin/alerts/channels/{id}", s.requireAdmin(s.handlePatchAlertChannel))
+	mux.HandleFunc("DELETE /api/v1/admin/alerts/channels/{id}", s.requireAdmin(s.handleDeleteAlertChannel))
+	mux.HandleFunc("POST /api/v1/admin/alerts/channels/{id}/test", s.requireAdmin(s.handleTestAlertChannel))
+	mux.HandleFunc("GET /api/v1/admin/alerts/rules", s.requireAdmin(s.handleListAlertRules))
+	mux.HandleFunc("POST /api/v1/admin/alerts/rules", s.requireAdmin(s.handleCreateAlertRule))
+	mux.HandleFunc("PATCH /api/v1/admin/alerts/rules/{id}", s.requireAdmin(s.handlePatchAlertRule))
+	mux.HandleFunc("DELETE /api/v1/admin/alerts/rules/{id}", s.requireAdmin(s.handleDeleteAlertRule))
+	mux.HandleFunc("GET /api/v1/admin/alerts/events", s.requireAdmin(s.handleListAlertEvents))
+	mux.HandleFunc("POST /api/v1/admin/system/backup", s.requireAdmin(s.handleSystemBackup))
 	mux.HandleFunc("GET /api/v1/admin/public-config", s.requireAdmin(s.handleGetPublicConfig))
 	mux.HandleFunc("PATCH /api/v1/admin/public-config", s.requireAdmin(s.handlePatchPublicConfig))
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/yourwayai/Pit-Viper/internal/agent/aggregator"
 	"github.com/yourwayai/Pit-Viper/internal/agent/transport"
+	"github.com/yourwayai/Pit-Viper/internal/protocol"
 )
 
 const agentFlavor = "lite"
@@ -28,6 +29,10 @@ func applyRuntimeTuning() {
 	}
 }
 
-func sendSummary(ctx context.Context, client *transport.Client, now time.Time, summary aggregator.WindowSummary) error {
-	return client.PostMetricSummary(ctx, now, summary)
+func sendSummary(ctx context.Context, client *transport.Client, now time.Time, summary aggregator.WindowSummary, probeRev int64) (*protocol.UpdateProbesPayload, error) {
+	return client.PostMetricSummary(ctx, now, summary, probeRev)
+}
+
+func sendProbeResults(ctx context.Context, client *transport.Client, now time.Time, results []protocol.ProbeResultItem) (*protocol.UpdateProbesPayload, error) {
+	return client.PostProbeResults(ctx, now, results)
 }

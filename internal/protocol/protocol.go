@@ -20,6 +20,7 @@ type Envelope struct {
 type MetricReportPayload struct {
 	TS              int64     `json:"ts"`
 	SampleCount     int       `json:"sample_count"`
+	ProbeRevision   int64     `json:"probe_revision,omitempty"`
 	OSInfo          string    `json:"os_info,omitempty"`
 	CPUCores        int       `json:"cpu_cores,omitempty"`
 	CPUAvgPct       float64   `json:"cpu_avg_pct"`
@@ -87,45 +88,6 @@ func (p *SetStreamPayload) Clamp() {
 	if p.TTLSec > MaxStreamTTLSec {
 		p.TTLSec = MaxStreamTTLSec
 	}
-}
-
-// ProbeTarget defines a single read-only ICMP/TCP/HTTP probe task.
-type ProbeTarget struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	Target      string `json:"target"`
-	IntervalSec int    `json:"interval_sec"`
-	TimeoutMS   int    `json:"timeout_ms"`
-}
-
-// UpdateProbesPayload delivers the node's probe whitelist from the server.
-type UpdateProbesPayload struct {
-	Revision int64         `json:"revision"`
-	Probes   []ProbeTarget `json:"probes"`
-}
-
-// ValidateAndClamp verifies probe bounds and clamps intervals to safe limits.
-func (p *UpdateProbesPayload) ValidateAndClamp() error {
-	if len(p.Probes) > MaxProbesPerNode {
-		return fmt.Errorf("%w: probe count %d exceeds limit %d", ErrInvalidProbeConfig, len(p.Probes), MaxProbesPerNode)
-	}
-	for i := range p.Probes {
-		switch p.Probes[i].Kind {
-		case "icmp", "tcp", "http", "https":
-		default:
-			return fmt.Errorf("%w: unsupported kind %q", ErrInvalidProbeConfig, p.Probes[i].Kind)
-		}
-		if p.Probes[i].Target == "" {
-			return fmt.Errorf("%w: empty probe target", ErrInvalidProbeConfig)
-		}
-		if p.Probes[i].IntervalSec < MinProbeIntervalSec {
-			p.Probes[i].IntervalSec = MinProbeIntervalSec
-		}
-		if p.Probes[i].TimeoutMS <= 0 {
-			p.Probes[i].TimeoutMS = 5000
-		}
-	}
-	return nil
 }
 
 // NewDownlinkCommand validates the downlink command type against the read-only whitelist.

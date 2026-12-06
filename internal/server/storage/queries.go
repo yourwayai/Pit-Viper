@@ -48,13 +48,22 @@ type NodeSummary struct {
 	CPUCores          int          `json:"cpu_cores"`
 	MemTotalBytes     uint64       `json:"mem_total_bytes"`
 	DiskTotalBytes    uint64       `json:"disk_total_bytes"`
+	ProbeRevision     int64        `json:"probe_revision"`
 	LastSeenTS        int64        `json:"last_seen_ts"`
 	CreatedTS         int64        `json:"created_ts"`
 	LatestMetric      *MetricPoint `json:"latest_metric,omitempty"`
 }
 
+// PublicProbeSnapshot contains strictly non-sensitive probe status for public projection.
+type PublicProbeSnapshot struct {
+	Name      string
+	OK        bool
+	LatencyMS int64
+}
+
 // PublicNodeSnapshot contains strictly non-sensitive metrics for public status projection.
 type PublicNodeSnapshot struct {
+	NodeID         string
 	Alias          string
 	Region         string
 	Online         bool
@@ -62,6 +71,7 @@ type PublicNodeSnapshot struct {
 	MemPct         *float64
 	DiskPct        *float64
 	TrafficUsedPct *float64
+	Probes         []PublicProbeSnapshot
 }
 
 // EnsureAdminUser creates or updates the default single-admin user row.
@@ -131,13 +141,13 @@ func (s *Store) GetNodeByID(ctx context.Context, id string) (NodeRecord, error) 
 	err := s.readDB.QueryRowContext(ctx, `
 		SELECT id, name, agent_secret_enc, report_interval_sec,
 		       billing_reset_day, billing_mode, traffic_quota_bytes,
-		       public_enabled, public_alias, public_region, public_sort_order, created_ts
+		       public_enabled, public_alias, public_region, public_sort_order, probe_revision, created_ts
 		FROM nodes
 		WHERE id = ?
 	`, id).Scan(
 		&n.ID, &n.Name, &n.AgentSecretEnc, &n.ReportIntervalSec,
 		&n.BillingResetDay, &n.BillingMode, &n.TrafficQuotaBytes,
-		&pubEnabled, &pubAlias, &n.PublicRegion, &n.PublicSortOrder, &n.CreatedTS,
+		&pubEnabled, &pubAlias, &n.PublicRegion, &n.PublicSortOrder, &n.ProbeRevision, &n.CreatedTS,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return NodeRecord{}, ErrNodeNotFound
@@ -178,7 +188,7 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 			n.id, n.name, n.report_interval_sec, n.billing_reset_day, n.billing_mode,
 			n.traffic_quota_bytes, n.public_enabled, COALESCE(n.public_alias, ''),
 			n.public_region, n.public_sort_order, n.os_info, n.cpu_cores, n.mem_total_bytes, n.disk_total_bytes,
-			n.last_seen_ts, n.created_ts,
+			n.probe_revision, n.last_seen_ts, n.created_ts,
 			m.ts, m.cpu_avg_pct, m.cpu_max_pct, m.mem_avg_pct, m.mem_max_pct,
 			m.disk_avg_pct, m.disk_max_pct, m.load1_avg, m.net_rx_rate, m.net_tx_rate, m.detail_json
 		FROM nodes n
@@ -205,7 +215,7 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 			&item.ID, &item.Name, &item.ReportIntervalSec, &item.BillingResetDay, &item.BillingMode,
 			&item.TrafficQuotaBytes, &pubEnabled, &item.PublicAlias,
 			&item.PublicRegion, &item.PublicSortOrder, &item.OSInfo, &item.CPUCores, &item.MemTotalBytes, &item.DiskTotalBytes,
-			&item.LastSeenTS, &item.CreatedTS,
+			&item.ProbeRevision, &item.LastSeenTS, &item.CreatedTS,
 			&mTS, &cpuAvg, &cpuMax, &memAvg, &memMax,
 			&diskAvg, &diskMax, &load1, &rxRate, &txRate, &detailJSON,
 		); err != nil {
@@ -335,6 +345,7 @@ func (s *Store) ListPublicNodes(ctx context.Context, now time.Time) ([]PublicNod
 	if err != nil {
 		return nil, err
 	}
+	publicProbes, _ := s.ListPublicProbesByNode(ctx)
 	var out []PublicNodeSnapshot
 	for _, n := range nodes {
 		if !n.PublicEnabled {
@@ -345,10 +356,12 @@ func (s *Store) ListPublicNodes(ctx context.Context, now time.Time) ([]PublicNod
 			alias = n.Name
 		}
 		snap := PublicNodeSnapshot{
+			NodeID:         n.ID,
 			Alias:          alias,
 			Region:         n.PublicRegion,
 			Online:         n.Online,
 			TrafficUsedPct: n.TrafficUsedPct,
+			Probes:         publicProbes[n.ID],
 		}
 		if n.LatestMetric != nil {
 			cpu := n.LatestMetric.CPUAvgPct

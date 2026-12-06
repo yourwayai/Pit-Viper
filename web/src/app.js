@@ -4,6 +4,7 @@ const state = {
   nodes: [],
   selectedNodeId: null,
   selectedMetrics: [],
+  selectedProbes: [],
   publicStatus: null,
   mode: "auto", // auto | admin | public
   autoRefresh: true,
@@ -189,8 +190,15 @@ async function loadAdminNodes() {
     state.selectedNodeId = state.nodes[0].id;
   }
   if (state.selectedNodeId) {
-    const m = await apiFetch(`/api/v1/admin/nodes/${encodeURIComponent(state.selectedNodeId)}/metrics`);
+    const [m, p] = await Promise.all([
+      apiFetch(`/api/v1/admin/nodes/${encodeURIComponent(state.selectedNodeId)}/metrics`),
+      apiFetch(`/api/v1/admin/probes?node_id=${encodeURIComponent(state.selectedNodeId)}`),
+    ]);
     state.selectedMetrics = m.metrics || [];
+    state.selectedProbes = p.probes || [];
+  } else {
+    state.selectedMetrics = [];
+    state.selectedProbes = [];
   }
   state.lastUpdatedAt = new Date();
 }
@@ -217,6 +225,8 @@ function renderNav() {
       <span class="small mono" title="Last synced">${timeLabel}</span>
       <button type="button" id="btn-auto" aria-pressed="${state.autoRefresh}" class="${state.autoRefresh ? "active" : ""}">Auto 10s: ${state.autoRefresh ? "On" : "Off"}</button>
       <button type="button" id="btn-refresh">Refresh</button>
+      <button type="button" id="btn-alerts">Alerts</button>
+      <button type="button" id="btn-backup-db">Backup DB</button>
       <button type="button" id="btn-public-view">Public View</button>
       <button type="button" id="btn-public-cfg">Public Settings</button>
       <button type="button" id="btn-add-node" class="primary">+ Add Node</button>
@@ -236,6 +246,8 @@ function renderNav() {
         showBanner(err.message, "error");
       }
     };
+    document.getElementById("btn-alerts").onclick = () => openAlertsModal("channels");
+    document.getElementById("btn-backup-db").onclick = downloadHotBackup;
     document.getElementById("btn-public-view").onclick = async () => {
       await tryLoadPublic();
       if (!state.publicStatus) {
@@ -411,6 +423,23 @@ function renderAdminView() {
   if (rotateBtn) {
     rotateBtn.onclick = () => openRotateSecretModal(rotateBtn.getAttribute("data-node-id"), rotateBtn.getAttribute("data-node-name"));
   }
+  const addProbeBtn = document.getElementById("btn-add-probe");
+  if (addProbeBtn) {
+    addProbeBtn.onclick = () => openAddProbeModal(addProbeBtn.getAttribute("data-node-id"), addProbeBtn.getAttribute("data-node-name"));
+  }
+  for (const pDel of viewRoot.querySelectorAll(".btn-del-probe")) {
+    pDel.onclick = async () => {
+      const id = pDel.getAttribute("data-probe-id");
+      try {
+        await apiFetch(`/api/v1/admin/probes/${encodeURIComponent(id)}`, { method: "DELETE" });
+        await loadAdminNodes();
+        render();
+        showBanner("Probe deleted. Agent will sync on next report.", "info");
+      } catch (err) {
+        showBanner(err.message, "error");
+      }
+    };
+  }
 }
 
 function renderBtopCockpit() {
@@ -547,7 +576,52 @@ function renderBtopCockpit() {
           ${renderDualChart(netRxRates, netTxRates, "var(--green)", "var(--purple)", null, false, (v) => `${fmtBytes(v)}/s`)}
         </div>
       </div>
+
+      ${renderProbesSection(node)}
     </section>
+  `;
+}
+
+function renderProbesSection(node) {
+  const probes = state.selectedProbes || [];
+  const rows = probes.map((p) => {
+    let statusBadge = `<span class="region-pill">Pending</span>`;
+    if (p.latest_ok === true) {
+      statusBadge = `<span class="badge online">${p.latest_latency_ms ?? 0} ms</span>`;
+    } else if (p.latest_ok === false) {
+      statusBadge = `<span class="badge offline">Down</span>`;
+    }
+    let tlsBadge = "";
+    if (p.latest_tls_expire_days != null) {
+      const days = p.latest_tls_expire_days;
+      const cls = days <= 3 ? "bad" : (days <= 14 ? "warn" : "ok");
+      tlsBadge = `<span class="tls-pill ${cls} mono">TLS ${days}d</span>`;
+    }
+    return `
+      <div class="probe-row">
+        <div class="probe-main">
+          <span class="region-pill mono">${escapeHTML(p.kind.toUpperCase())}</span>
+          <strong>${escapeHTML(p.name)}</strong>
+          <span class="small mono">${escapeHTML(p.target)}</span>
+          <span class="small mono">(${p.interval_sec}s)</span>
+        </div>
+        <div class="probe-meta">
+          ${tlsBadge}
+          ${statusBadge}
+          <button type="button" class="icon-btn btn-del-probe" data-probe-id="${escapeHTML(p.id)}" aria-label="Delete probe ${escapeHTML(p.name)}" title="Delete probe">✕</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div class="btop-box" style="margin-top:14px;">
+      <div class="btop-box-title">
+        <span>Network &amp; TLS Probes (${probes.length} / 32)</span>
+        <button type="button" id="btn-add-probe" data-node-id="${escapeHTML(node.id)}" data-node-name="${escapeHTML(node.name)}">+ Add Probe</button>
+      </div>
+      ${probes.length > 0 ? `<div class="probe-list">${rows}</div>` : `<div class="small">No probes configured for this node. Add ICMP, TCP, HTTP, or HTTPS probes (min interval 15s).</div>`}
+    </div>
   `;
 }
 
@@ -595,6 +669,10 @@ function renderPublicView() {
       ${renderProgressRow("Disk", n.disk_pct, "", "")}
       ${n.traffic_used_pct != null ? renderProgressRow("Traffic Quota", n.traffic_used_pct, "", "") : ""}
       <div class="kv-row" style="margin-bottom:0;margin-top:8px;"><span class="kv-label">24h Uptime</span><span class="kv-val mono">${fmtPct(n.uptime_24h_pct)}</span></div>
+      ${(n.probes && n.probes.length > 0) ? `
+        <div class="probe-chips">
+          ${n.probes.map((p) => `<span class="probe-chip ${p.ok ? "" : "down"}"><span class="dot"></span><span>${escapeHTML(p.name)}</span><span class="mono small">${p.ok ? `${p.latency_ms}ms` : "down"}</span></span>`).join("")}
+        </div>` : ""}
     </div>
   `).join("");
 
@@ -766,6 +844,340 @@ async function openPublicConfigModal() {
     closeModal();
     showBanner("Public status page settings saved.", "info");
   };
+}
+
+async function downloadHotBackup() {
+  const btn = document.getElementById("btn-backup-db");
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch("/api/v1/admin/system/backup", {
+      method: "POST",
+      headers: state.csrfToken ? { "X-CSRF-Token": state.csrfToken } : {},
+      credentials: "same-origin",
+    });
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData?.error?.message || `Backup failed (HTTP ${resp.status})`);
+    }
+    const blob = await resp.blob();
+    const disp = resp.headers.get("Content-Disposition") || "";
+    const match = disp.match(/filename="([^"]+)"/);
+    const filename = match ? match[1] : `pit-viper-backup-${Date.now()}.db`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showBanner(`Hot SQLite backup downloaded (${filename}).`, "info");
+  } catch (err) {
+    showBanner(err.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openAddProbeModal(nodeId, nodeName) {
+  openModal(`
+    <div class="modal">
+      <h3>Add Probe · ${escapeHTML(nodeName)}</h3>
+      <form id="add-probe-form">
+        <label for="prb-name">Display Name (safe for public page)</label>
+        <input id="prb-name" required placeholder="Main HTTPS" />
+        <div class="form-grid-2">
+          <div>
+            <label for="prb-kind">Type</label>
+            <select id="prb-kind">
+              <option value="https">HTTPS (+ TLS Expiry)</option>
+              <option value="http">HTTP</option>
+              <option value="tcp">TCP Port</option>
+              <option value="icmp">ICMP Ping</option>
+            </select>
+          </div>
+          <div>
+            <label for="prb-interval">Interval (sec, min 15)</label>
+            <input id="prb-interval" type="number" min="15" value="60" />
+          </div>
+        </div>
+        <label for="prb-target">Target (URL / host:port / IP)</label>
+        <input id="prb-target" required placeholder="https://example.com" />
+        <label for="prb-timeout">Timeout (ms)</label>
+        <input id="prb-timeout" type="number" min="500" max="30000" value="5000" />
+        <div id="prb-err" class="err" role="alert"></div>
+        <div class="row-end">
+          <button type="button" id="prb-cancel">Cancel</button>
+          <button type="submit" class="primary">Add Probe</button>
+        </div>
+      </form>
+    </div>
+  `, "#prb-name");
+  document.getElementById("prb-cancel").onclick = closeModal;
+  document.getElementById("add-probe-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/v1/admin/probes", {
+        method: "POST",
+        body: JSON.stringify({
+          node_id: nodeId,
+          name: document.getElementById("prb-name").value,
+          kind: document.getElementById("prb-kind").value,
+          target: document.getElementById("prb-target").value,
+          interval_sec: Number(document.getElementById("prb-interval").value || 60),
+          timeout_ms: Number(document.getElementById("prb-timeout").value || 5000),
+        }),
+      });
+      closeModal();
+      await loadAdminNodes();
+      render();
+      showBanner("Probe added. Agent will sync on next report.", "info");
+    } catch (err) {
+      document.getElementById("prb-err").textContent = err.message;
+    }
+  };
+}
+
+async function openAlertsModal(activeTab = "channels") {
+  try {
+    const [chRes, ruleRes, evRes] = await Promise.all([
+      apiFetch("/api/v1/admin/alerts/channels"),
+      apiFetch("/api/v1/admin/alerts/rules"),
+      apiFetch("/api/v1/admin/alerts/events?limit=30"),
+    ]);
+    const channels = chRes.channels || [];
+    const rules = ruleRes.rules || [];
+    const events = evRes.events || [];
+
+    const tabsHTML = `
+      <div class="tab-row">
+        <button type="button" class="tab-btn ${activeTab === "channels" ? "active" : ""}" data-tab="channels">Channels (${channels.length})</button>
+        <button type="button" class="tab-btn ${activeTab === "rules" ? "active" : ""}" data-tab="rules">Rules (${rules.length})</button>
+        <button type="button" class="tab-btn ${activeTab === "events" ? "active" : ""}" data-tab="events">Events (${events.length})</button>
+      </div>
+    `;
+
+    let bodyHTML = "";
+    if (activeTab === "channels") {
+      const list = channels.map((c) => {
+        const summary = c.kind === "webhook"
+          ? `${c.config?.url || ""}${c.config?.has_secret ? " · signed" : ""}`
+          : `chat ${c.config?.chat_id || ""} · ${c.config?.bot_token || ""}`;
+        return `
+          <div class="list-item">
+            <div>
+              <strong>${escapeHTML(c.name)}</strong>
+              <span class="region-pill">${escapeHTML(c.kind)}</span>
+              <div class="small mono">${escapeHTML(summary)}</div>
+            </div>
+            <div class="probe-meta">
+              <button type="button" class="btn-test-ch" data-ch-id="${escapeHTML(c.id)}">Test</button>
+              <button type="button" class="danger btn-del-ch" data-ch-id="${escapeHTML(c.id)}">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+      bodyHTML = `
+        <div class="list-stack">${list || '<div class="small">No notification channels configured yet.</div>'}</div>
+        <form id="add-ch-form" style="border-top:1px solid var(--border);padding-top:12px;">
+          <strong>Add Notification Channel</strong>
+          <div class="form-grid-2">
+            <div>
+              <label for="ch-name">Name</label>
+              <input id="ch-name" required placeholder="Ops Telegram" />
+            </div>
+            <div>
+              <label for="ch-kind">Kind</label>
+              <select id="ch-kind">
+                <option value="webhook">Webhook (JSON)</option>
+                <option value="telegram">Telegram Bot</option>
+              </select>
+            </div>
+          </div>
+          <div id="ch-wh-fields">
+            <label for="ch-url">Webhook URL</label>
+            <input id="ch-url" placeholder="https://ntfy.sh/my-topic" />
+            <label for="ch-secret">HMAC Secret (optional)</label>
+            <input id="ch-secret" placeholder="optional signing secret" />
+          </div>
+          <div id="ch-tg-fields" style="display:none;">
+            <label for="ch-token">Bot Token</label>
+            <input id="ch-token" placeholder="123456:ABC-DEF..." />
+            <label for="ch-chat">Chat ID</label>
+            <input id="ch-chat" placeholder="-100123456789" />
+          </div>
+          <div id="ch-err" class="err" role="alert"></div>
+          <div class="row-end">
+            <button type="button" id="alerts-close">Close</button>
+            <button type="submit" class="primary">Add Channel</button>
+          </div>
+        </form>
+      `;
+    } else if (activeTab === "rules") {
+      const nodeOptions = state.nodes.map((n) => `<option value="${escapeHTML(n.id)}">${escapeHTML(n.name)}</option>`).join("");
+      const list = rules.map((r) => {
+        const nodeLabel = r.node_id ? (state.nodes.find((n) => n.id === r.node_id)?.name || r.node_id) : "All Nodes";
+        return `
+          <div class="list-item">
+            <div>
+              <strong>${escapeHTML(r.metric)}</strong>
+              <span class="region-pill">${escapeHTML(nodeLabel)}</span>
+              <div class="small mono">threshold ${r.threshold} · debounce ${r.duration_sec}s · cooldown ${r.cooldown_sec}s</div>
+            </div>
+            <div class="probe-meta">
+              <button type="button" class="danger btn-del-rule" data-rule-id="${escapeHTML(r.id)}">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+      bodyHTML = `
+        <div class="list-stack">${list || '<div class="small">No alert rules configured yet.</div>'}</div>
+        <form id="add-rule-form" style="border-top:1px solid var(--border);padding-top:12px;">
+          <strong>Add Alert Rule</strong>
+          <div class="form-grid-2">
+            <div>
+              <label for="rl-metric">Metric</label>
+              <select id="rl-metric">
+                <option value="offline">Offline (sec, 0=auto)</option>
+                <option value="cpu">CPU Avg % (&gt;=)</option>
+                <option value="mem">Memory Avg % (&gt;=)</option>
+                <option value="disk">Disk Avg % (&gt;=)</option>
+                <option value="traffic_quota_pct">Traffic Quota % (&gt;=)</option>
+                <option value="tls_expire_days">TLS Expire Days (&lt;=)</option>
+                <option value="probe_down">Probe Down (&gt;= 1)</option>
+              </select>
+            </div>
+            <div>
+              <label for="rl-node">Target Node</label>
+              <select id="rl-node">
+                <option value="">All Nodes</option>
+                ${nodeOptions}
+              </select>
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div>
+              <label for="rl-threshold">Threshold</label>
+              <input id="rl-threshold" type="number" step="any" value="85" />
+            </div>
+            <div>
+              <label for="rl-duration">Debounce Duration (sec)</label>
+              <input id="rl-duration" type="number" min="0" value="60" />
+            </div>
+          </div>
+          <label for="rl-cooldown">Cooldown Window (sec)</label>
+          <input id="rl-cooldown" type="number" min="0" value="300" />
+          <div id="rl-err" class="err" role="alert"></div>
+          <div class="row-end">
+            <button type="button" id="alerts-close">Close</button>
+            <button type="submit" class="primary">Add Rule</button>
+          </div>
+        </form>
+      `;
+    } else {
+      const list = events.map((ev) => `
+        <div class="list-item">
+          <div>
+            <span class="badge ${ev.status === "resolved" ? "online" : "offline"}">${escapeHTML(ev.status)}</span>
+            <strong style="margin-left:6px;">${escapeHTML(ev.node_name || ev.node_id)}</strong>
+            <span class="small mono" style="margin-left:6px;">${escapeHTML(ev.metric || "")}</span>
+            <div class="small" style="margin-top:4px;">${escapeHTML(ev.message)}</div>
+          </div>
+          <div class="small mono">${new Date(ev.fired_ts * 1000).toLocaleString()}</div>
+        </div>
+      `).join("");
+      bodyHTML = `
+        <div class="list-stack">${list || '<div class="small">No alert events recorded yet.</div>'}</div>
+        <div class="row-end"><button type="button" id="alerts-close">Close</button></div>
+      `;
+    }
+
+    openModal(`
+      <div class="modal modal-wide">
+        <h3>Alerts &amp; Notifications</h3>
+        ${tabsHTML}
+        ${bodyHTML}
+      </div>
+    `, "#alerts-close");
+
+    document.getElementById("alerts-close").onclick = closeModal;
+    for (const tab of modalRoot.querySelectorAll(".tab-btn")) {
+      tab.onclick = () => openAlertsModal(tab.getAttribute("data-tab"));
+    }
+
+    if (activeTab === "channels") {
+      const kindSel = document.getElementById("ch-kind");
+      kindSel.onchange = () => {
+        const isTG = kindSel.value === "telegram";
+        document.getElementById("ch-wh-fields").style.display = isTG ? "none" : "block";
+        document.getElementById("ch-tg-fields").style.display = isTG ? "block" : "none";
+      };
+      for (const btn of modalRoot.querySelectorAll(".btn-test-ch")) {
+        btn.onclick = async () => {
+          const id = btn.getAttribute("data-ch-id");
+          btn.disabled = true;
+          try {
+            await apiFetch(`/api/v1/admin/alerts/channels/${encodeURIComponent(id)}/test`, { method: "POST" });
+            showBanner("Test notification sent successfully.", "info");
+          } catch (err) {
+            showBanner(`Test failed: ${err.message}`, "error");
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      }
+      for (const btn of modalRoot.querySelectorAll(".btn-del-ch")) {
+        btn.onclick = async () => {
+          await apiFetch(`/api/v1/admin/alerts/channels/${encodeURIComponent(btn.getAttribute("data-ch-id"))}`, { method: "DELETE" });
+          openAlertsModal("channels");
+        };
+      }
+      document.getElementById("add-ch-form").onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const kind = kindSel.value;
+          const config = kind === "telegram"
+            ? { bot_token: document.getElementById("ch-token").value, chat_id: document.getElementById("ch-chat").value }
+            : { url: document.getElementById("ch-url").value, secret: document.getElementById("ch-secret").value };
+          await apiFetch("/api/v1/admin/alerts/channels", {
+            method: "POST",
+            body: JSON.stringify({ name: document.getElementById("ch-name").value, kind, config }),
+          });
+          openAlertsModal("channels");
+        } catch (err) {
+          document.getElementById("ch-err").textContent = err.message;
+        }
+      };
+    } else if (activeTab === "rules") {
+      for (const btn of modalRoot.querySelectorAll(".btn-del-rule")) {
+        btn.onclick = async () => {
+          await apiFetch(`/api/v1/admin/alerts/rules/${encodeURIComponent(btn.getAttribute("data-rule-id"))}`, { method: "DELETE" });
+          openAlertsModal("rules");
+        };
+      }
+      document.getElementById("add-rule-form").onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const nodeVal = document.getElementById("rl-node").value;
+          await apiFetch("/api/v1/admin/alerts/rules", {
+            method: "POST",
+            body: JSON.stringify({
+              metric: document.getElementById("rl-metric").value,
+              node_id: nodeVal || null,
+              threshold: Number(document.getElementById("rl-threshold").value || 0),
+              duration_sec: Number(document.getElementById("rl-duration").value || 0),
+              cooldown_sec: Number(document.getElementById("rl-cooldown").value || 0),
+            }),
+          });
+          openAlertsModal("rules");
+        } catch (err) {
+          document.getElementById("rl-err").textContent = err.message;
+        }
+      };
+    }
+  } catch (err) {
+    showBanner(err.message, "error");
+  }
 }
 
 init();

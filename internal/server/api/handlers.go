@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yourwayai/Pit-Viper/internal/protocol"
 	"github.com/yourwayai/Pit-Viper/internal/server/storage"
@@ -116,7 +118,8 @@ func (s *server) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 
 	switch env.Type {
 	case protocol.MsgHello:
-		writeJSON(w, http.StatusOK, protocol.FallbackReportResponse{Accepted: true})
+		cmds := s.pendingProbeCommands(r.Context(), node.ID, node.ProbeRevision, 0, now)
+		writeJSON(w, http.StatusOK, protocol.FallbackReportResponse{Accepted: true, Commands: cmds})
 		return
 	case protocol.MsgMetricReport:
 		var report protocol.MetricReportPayload
@@ -178,10 +181,69 @@ func (s *server) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to persist metric")
 			return
 		}
+		cmds := s.pendingProbeCommands(r.Context(), node.ID, node.ProbeRevision, report.ProbeRevision, now)
+		writeJSON(w, http.StatusOK, protocol.FallbackReportResponse{Accepted: true, Commands: cmds})
+	case protocol.MsgProbeResult:
+		if err := s.ingestProbeResultPayload(r.Context(), node.ID, env.Payload, now); err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
+			return
+		}
 		writeJSON(w, http.StatusOK, protocol.FallbackReportResponse{Accepted: true})
 	default:
 		writeError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "unsupported envelope type")
 	}
+}
+
+func (s *server) pendingProbeCommands(ctx context.Context, nodeID string, serverRev, agentRev int64, now time.Time) []protocol.DownlinkCommand {
+	if serverRev == agentRev {
+		return nil
+	}
+	rev, targets, err := s.opts.Store.GetNodeProbeTargets(ctx, nodeID)
+	if err != nil {
+		return nil
+	}
+	cmd, err := protocol.NewDownlinkCommand(protocol.CmdUpdateProbes, protocol.UpdateProbesPayload{
+		Revision: rev,
+		Probes:   targets,
+	}, now)
+	if err != nil {
+		return nil
+	}
+	return []protocol.DownlinkCommand{cmd}
+}
+
+func (s *server) ingestProbeResultPayload(ctx context.Context, nodeID string, raw json.RawMessage, now time.Time) error {
+	var batch protocol.ProbeResultBatchPayload
+	if err := json.Unmarshal(raw, &batch); err != nil {
+		return errors.New("invalid probe_result payload")
+	}
+	if len(batch.Results) == 0 {
+		var single protocol.ProbeResultItem
+		if err := json.Unmarshal(raw, &single); err == nil && single.ProbeID != "" {
+			batch.Results = []protocol.ProbeResultItem{single}
+		}
+	}
+	if len(batch.Results) > protocol.MaxProbesPerNode*2 {
+		return errors.New("probe_result batch too large")
+	}
+	records := make([]storage.ProbeResultRecord, 0, len(batch.Results))
+	for _, item := range batch.Results {
+		if item.ProbeID == "" {
+			continue
+		}
+		ts := item.TS
+		if ts <= 0 {
+			ts = now.Unix()
+		}
+		records = append(records, storage.ProbeResultRecord{
+			ProbeID:       item.ProbeID,
+			TS:            ts,
+			OK:            item.OK,
+			LatencyMS:     item.LatencyMS,
+			TLSExpireDays: item.TLSExpireDays,
+		})
+	}
+	return s.opts.Store.RecordProbeResults(ctx, nodeID, records)
 }
 
 func (s *server) handleListNodes(w http.ResponseWriter, r *http.Request) {
@@ -539,6 +601,17 @@ func (s *server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		if sn.Online {
 			uptime = 100.0
 		}
+		var probes []PublicProbeSummary
+		if len(sn.Probes) > 0 {
+			probes = make([]PublicProbeSummary, 0, len(sn.Probes))
+			for _, pr := range sn.Probes {
+				probes = append(probes, PublicProbeSummary{
+					Name:      pr.Name,
+					OK:        pr.OK,
+					LatencyMS: pr.LatencyMS,
+				})
+			}
+		}
 		views = append(views, PublicNodeView{
 			Alias:          sn.Alias,
 			Region:         sn.Region,
@@ -548,6 +621,7 @@ func (s *server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 			MemPct:         sn.MemPct,
 			DiskPct:        sn.DiskPct,
 			TrafficUsedPct: sn.TrafficUsedPct,
+			Probes:         probes,
 		})
 	}
 

@@ -28,6 +28,7 @@ type NodeRecord struct {
 	PublicAlias       *string
 	PublicRegion      string
 	PublicSortOrder   int
+	ProbeRevision     int64
 	CreatedTS         int64
 }
 
