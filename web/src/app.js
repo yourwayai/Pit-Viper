@@ -6,7 +6,10 @@ const state = {
   selectedMetrics: [],
   publicStatus: null,
   mode: "auto", // auto | admin | public
+  autoRefresh: true,
 };
+
+let refreshTimer = null;
 
 const viewRoot = document.getElementById("view-root");
 const navActions = document.getElementById("nav-actions");
@@ -38,7 +41,7 @@ function fmtNum(v, digits = 2) {
 }
 
 function fmtBytes(bytes) {
-  if (!bytes) return "0 B";
+  if (!bytes || bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let i = 0;
   let n = bytes;
@@ -49,12 +52,45 @@ function fmtBytes(bytes) {
   return `${n.toFixed(n >= 100 ? 0 : 1)} ${units[i]}`;
 }
 
+function fmtUptime(sec) {
+  if (!sec || sec <= 0) return "--";
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${sec % 60}s`;
+}
+
+function coreColor(pct) {
+  if (pct >= 80) return "var(--red)";
+  if (pct >= 50) return "var(--amber)";
+  return "var(--green)";
+}
+
 function escapeHTML(str) {
   return String(str ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function syncRefreshTimer() {
+  if (refreshTimer) {
+    clearInterval(refreshTimer);
+    refreshTimer = null;
+  }
+  if (state.authenticated && state.mode === "admin" && state.autoRefresh) {
+    refreshTimer = setInterval(async () => {
+      try {
+        await loadAdminNodes();
+        render();
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 10000);
+  }
 }
 
 async function init() {
@@ -69,6 +105,7 @@ async function init() {
     await tryLoadPublic();
   }
   render();
+  syncRefreshTimer();
 }
 
 async function tryLoadPublic() {
@@ -84,6 +121,9 @@ async function tryLoadPublic() {
 async function loadAdminNodes() {
   const res = await apiFetch("/api/v1/admin/nodes");
   state.nodes = res.nodes || [];
+  if (!state.selectedNodeId && state.nodes.length > 0) {
+    state.selectedNodeId = state.nodes[0].id;
+  }
   if (state.selectedNodeId) {
     const m = await apiFetch(`/api/v1/admin/nodes/${encodeURIComponent(state.selectedNodeId)}/metrics`);
     state.selectedMetrics = m.metrics || [];
@@ -106,17 +146,24 @@ function render() {
 function renderNav() {
   if (state.authenticated) {
     navActions.innerHTML = `
+      <button id="btn-auto" class="${state.autoRefresh ? "active" : ""}">Auto 10s: ${state.autoRefresh ? "ON" : "OFF"}</button>
       <button id="btn-refresh">Refresh</button>
       <button id="btn-public-view">Public View</button>
       <button id="btn-public-cfg">Public Settings</button>
       <button id="btn-add-node" class="primary">+ Add Node</button>
       <button id="btn-logout">Logout</button>
     `;
+    document.getElementById("btn-auto").onclick = () => {
+      state.autoRefresh = !state.autoRefresh;
+      syncRefreshTimer();
+      renderNav();
+    };
     document.getElementById("btn-refresh").onclick = async () => { await loadAdminNodes(); render(); };
     document.getElementById("btn-public-view").onclick = async () => {
       await tryLoadPublic();
       state.mode = state.publicStatus ? "public" : "admin";
       if (!state.publicStatus) alert("Public status page is currently disabled in Public Settings.");
+      syncRefreshTimer();
       render();
     };
     document.getElementById("btn-public-cfg").onclick = openPublicConfigModal;
@@ -125,7 +172,9 @@ function renderNav() {
       await apiFetch("/api/v1/admin/auth/logout", { method: "POST" });
       state.authenticated = false;
       state.csrfToken = "";
+      state.selectedNodeId = null;
       state.mode = "admin";
+      syncRefreshTimer();
       render();
     };
   } else if (state.mode === "public") {
@@ -169,6 +218,7 @@ function renderLoginView() {
       state.csrfToken = res.csrf_token || "";
       state.mode = "admin";
       await loadAdminNodes();
+      syncRefreshTimer();
       render();
     } catch (err) {
       errEl.textContent = err.message;
@@ -203,9 +253,10 @@ function renderAdminView() {
       : (m ? `peak ${fmtPct(m.disk_max_pct)}` : "--");
     const cpuSubText = m ? `peak ${fmtPct(m.cpu_max_pct)}` : "--";
     const loadSubText = n.cpu_cores > 0 ? `${n.cpu_cores} vCPU` : "--";
+    const selectedCls = state.selectedNodeId === n.id ? "selected" : "";
 
     return `
-      <div class="card clickable" data-node-id="${escapeHTML(n.id)}">
+      <div class="card clickable ${selectedCls}" data-node-id="${escapeHTML(n.id)}">
         <div class="card-head">
           <div>
             <div class="node-title">${escapeHTML(n.name)}</div>
@@ -229,29 +280,7 @@ function renderAdminView() {
     `;
   }).join("");
 
-  let detailHTML = "";
-  if (state.selectedNodeId) {
-    const node = state.nodes.find((x) => x.id === state.selectedNodeId);
-    if (node) {
-      const cpuPeak = Math.max(0, ...state.selectedMetrics.map((x) => x.cpu_max_pct || 0));
-      const memPeak = Math.max(0, ...state.selectedMetrics.map((x) => x.mem_max_pct || 0));
-      const diskPeak = Math.max(0, ...state.selectedMetrics.map((x) => x.disk_max_pct || 0));
-      detailHTML = `
-        <div class="card chart-panel">
-          <div class="card-head">
-            <h3>${escapeHTML(node.name)} · Last Hour Telemetry (${state.selectedMetrics.length} samples)</h3>
-            <button id="btn-close-detail">Close</button>
-          </div>
-          <div class="charts-grid">
-            <div><div class="small">CPU Avg % (dashed peak: ${fmtPct(cpuPeak)})</div>${renderSparkline(state.selectedMetrics.map((x) => x.cpu_avg_pct), state.selectedMetrics.map((x) => x.cpu_max_pct), "#58a6ff", 100)}</div>
-            <div><div class="small">Memory Avg % (dashed peak: ${fmtPct(memPeak)})</div>${renderSparkline(state.selectedMetrics.map((x) => x.mem_avg_pct), state.selectedMetrics.map((x) => x.mem_max_pct), "#56d364", 100)}</div>
-            <div><div class="small">Disk Avg % (dashed peak: ${fmtPct(diskPeak)})</div>${renderSparkline(state.selectedMetrics.map((x) => x.disk_avg_pct), state.selectedMetrics.map((x) => x.disk_max_pct), "#d29922", 100)}</div>
-          </div>
-        </div>
-      `;
-    }
-  }
-
+  const detailHTML = renderBtopCockpit();
   viewRoot.innerHTML = `<div class="grid">${cards}</div>${detailHTML}`;
 
   for (const el of viewRoot.querySelectorAll("[data-node-id]")) {
@@ -277,23 +306,164 @@ function renderAdminView() {
   if (closeBtn) closeBtn.onclick = () => { state.selectedNodeId = null; render(); };
 }
 
-function renderSparkline(values, peakValues, color, fixedMax) {
-  if (!values || values.length === 0) {
-    return `<svg class="spark" viewBox="0 0 300 100"><text x="12" y="55" fill="#8b9bb4" font-size="12">No data yet</text></svg>`;
+function renderBtopCockpit() {
+  if (!state.selectedNodeId) return "";
+  const node = state.nodes.find((x) => x.id === state.selectedNodeId);
+  if (!node) return "";
+
+  const samples = state.selectedMetrics || [];
+  const latest = node.latest_metric || samples[samples.length - 1] || {};
+  const d = latest.detail || {};
+
+  // CPU Breakdown & Per-core bars
+  const cpuPeak = Math.max(0, ...samples.map((x) => x.cpu_max_pct || 0));
+  const userPct = d.cpu_user_pct || 0;
+  const sysPct = d.cpu_sys_pct || 0;
+  const ioPct = d.cpu_iowait_pct || 0;
+  const stealPct = d.cpu_steal_pct || 0;
+  const corePcts = d.core_cpu_pcts || [];
+  const coresHTML = corePcts.length > 0
+    ? `<div class="cores-grid">${corePcts.map((pct, i) => `
+        <div class="core-cell mono">
+          <div class="core-top"><span>C${i}</span><span>${pct.toFixed(0)}%</span></div>
+          <div class="core-bar"><div class="core-fill" style="width:${Math.min(100, pct)}%;background:${coreColor(pct)}"></div></div>
+        </div>`).join("")}</div>`
+    : `<div class="small" style="margin-bottom:8px;">Waiting for per-core breakdown...</div>`;
+
+  // Memory & Swap breakdown
+  const memTotal = node.mem_total_bytes || 0;
+  const memUsedBytes = memTotal > 0 ? ((latest.mem_avg_pct || 0) / 100) * memTotal : 0;
+  const memCachedBytes = d.mem_cached_bytes || 0;
+  const memBufBytes = d.mem_buffers_bytes || 0;
+  const usedBarPct = memTotal > 0 ? Math.min(100, (memUsedBytes / memTotal) * 100) : (latest.mem_avg_pct || 0);
+  const cacheBarPct = memTotal > 0 ? Math.min(100 - usedBarPct, ((memCachedBytes + memBufBytes) / memTotal) * 100) : 0;
+  const swapTotal = d.swap_total_bytes || 0;
+  const swapUsed = d.swap_used_bytes || 0;
+  const swapPct = swapTotal > 0 ? Math.min(100, (swapUsed / swapTotal) * 100) : 0;
+  const memPeak = Math.max(0, ...samples.map((x) => x.mem_max_pct || 0));
+
+  // Disk & I/O
+  const diskTotal = node.disk_total_bytes || 0;
+  const diskUsedBytes = diskTotal > 0 ? ((latest.disk_avg_pct || 0) / 100) * diskTotal : 0;
+  const diskReadRates = samples.map((x) => x.detail?.disk_read_rate || 0);
+  const diskWriteRates = samples.map((x) => x.detail?.disk_write_rate || 0);
+
+  // Network & Traffic
+  const netRxRates = samples.map((x) => x.net_rx_rate || 0);
+  const netTxRates = samples.map((x) => x.net_tx_rate || 0);
+  const totalTrafficUsed = (node.used_rx_bytes || 0) + (node.used_tx_bytes || 0);
+  const trafficBarPct = node.traffic_used_pct != null ? Math.min(100, node.traffic_used_pct) : 0;
+
+  return `
+    <div class="btop-panel">
+      <div class="btop-header">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h3 style="margin:0;">${escapeHTML(node.name)}</h3>
+          <span class="badge ${node.online ? "online" : "offline"}">${node.online ? "Online" : "Offline"}</span>
+          <span class="small mono">${samples.length} samples (1h)</span>
+        </div>
+        <div class="btop-pills mono">
+          <span class="btop-pill">Up: ${fmtUptime(d.uptime_sec)}</span>
+          <span class="btop-pill">Load: ${fmtNum(latest.load1_avg, 2)} / ${fmtNum(d.load5, 2)} / ${fmtNum(d.load15, 2)}</span>
+          <span class="btop-pill">Tasks: ${d.tasks_running || 0}/${d.tasks_total || 0}</span>
+          ${d.temp_c ? `<span class="btop-pill">Temp: ${d.temp_c.toFixed(1)}°C</span>` : ""}
+          <button id="btn-close-detail">Close</button>
+        </div>
+      </div>
+
+      <div class="btop-grid">
+        <div class="btop-box">
+          <div class="btop-box-title">
+            <span>CPU (${node.cpu_cores || corePcts.length || "--"} vCPU)</span>
+            <span class="mono">Avg ${fmtPct(latest.cpu_avg_pct)} · Peak ${fmtPct(cpuPeak)}</span>
+          </div>
+          <div class="bar-wrap" style="margin-bottom:8px;">
+            <div class="bar-fill" style="width:${Math.min(100, userPct)}%;background:var(--blue)"></div>
+            <div class="bar-fill" style="width:${Math.min(100, sysPct)}%;background:var(--purple)"></div>
+            <div class="bar-fill" style="width:${Math.min(100, ioPct)}%;background:var(--amber)"></div>
+            <div class="bar-fill" style="width:${Math.min(100, stealPct)}%;background:var(--red)"></div>
+          </div>
+          <div class="legend-row mono">
+            <span class="legend-item"><span class="swatch" style="background:var(--blue)"></span>user ${userPct.toFixed(1)}%</span>
+            <span class="legend-item"><span class="swatch" style="background:var(--purple)"></span>sys ${sysPct.toFixed(1)}%</span>
+            <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span>iowait ${ioPct.toFixed(1)}%</span>
+            <span class="legend-item"><span class="swatch" style="background:var(--red)"></span>steal ${stealPct.toFixed(1)}%</span>
+          </div>
+          ${coresHTML}
+          ${renderDualChart(samples.map((x) => x.cpu_avg_pct || 0), samples.map((x) => x.cpu_max_pct || 0), "#58a6ff", "#58a6ff", 100, true)}
+        </div>
+
+        <div class="btop-box">
+          <div class="btop-box-title">
+            <span>Memory &amp; Swap</span>
+            <span class="mono">${fmtBytes(memUsedBytes)} / ${fmtBytes(memTotal)} (${fmtPct(latest.mem_avg_pct)})</span>
+          </div>
+          <div class="bar-wrap" style="margin-bottom:8px;">
+            <div class="bar-fill" style="width:${usedBarPct}%;background:var(--green)"></div>
+            <div class="bar-fill" style="width:${cacheBarPct}%;background:var(--teal)"></div>
+          </div>
+          <div class="legend-row mono">
+            <span class="legend-item"><span class="swatch" style="background:var(--green)"></span>Used ${fmtBytes(memUsedBytes)}</span>
+            <span class="legend-item"><span class="swatch" style="background:var(--teal)"></span>Cache/Buf ${fmtBytes(memCachedBytes + memBufBytes)}</span>
+            <span class="legend-item">Peak ${fmtPct(memPeak)}</span>
+          </div>
+          <div class="small mono" style="margin-bottom:4px;">Swap: ${swapTotal > 0 ? `${fmtBytes(swapUsed)} / ${fmtBytes(swapTotal)} (${swapPct.toFixed(1)}%)` : "None"}</div>
+          <div class="bar-wrap" style="margin-bottom:10px;">
+            <div class="bar-fill" style="width:${swapPct}%;background:var(--amber)"></div>
+          </div>
+          ${renderDualChart(samples.map((x) => x.mem_avg_pct || 0), samples.map((x) => x.mem_max_pct || 0), "#3fb950", "#3fb950", 100, true)}
+        </div>
+
+        <div class="btop-box">
+          <div class="btop-box-title">
+            <span>Disk &amp; Block I/O</span>
+            <span class="mono">${fmtBytes(diskUsedBytes)} / ${fmtBytes(diskTotal)} (${fmtPct(latest.disk_avg_pct)})</span>
+          </div>
+          <div class="bar-wrap" style="margin-bottom:8px;">
+            <div class="bar-fill" style="width:${Math.min(100, latest.disk_avg_pct || 0)}%;background:var(--amber)"></div>
+          </div>
+          <div class="legend-row mono">
+            <span class="legend-item"><span class="swatch" style="background:var(--teal)"></span>Read ${fmtBytes(d.disk_read_rate || 0)}/s</span>
+            <span class="legend-item"><span class="swatch" style="background:var(--amber)"></span>Write ${fmtBytes(d.disk_write_rate || 0)}/s</span>
+          </div>
+          ${renderDualChart(diskReadRates, diskWriteRates, "#39c5cf", "#d29922", null, false)}
+        </div>
+
+        <div class="btop-box">
+          <div class="btop-box-title">
+            <span>Network &amp; Billing Cycle</span>
+            <span class="mono">↓ ${fmtBytes(latest.net_rx_rate || 0)}/s · ↑ ${fmtBytes(latest.net_tx_rate || 0)}/s</span>
+          </div>
+          <div class="legend-row mono">
+            <span class="legend-item"><span class="swatch" style="background:var(--green)"></span>Rx ${fmtBytes(node.used_rx_bytes || 0)}</span>
+            <span class="legend-item"><span class="swatch" style="background:var(--purple)"></span>Tx ${fmtBytes(node.used_tx_bytes || 0)}</span>
+            <span class="legend-item">Cycle: ${fmtBytes(totalTrafficUsed)}${node.traffic_quota_bytes > 0 ? ` / ${fmtBytes(node.traffic_quota_bytes)}` : ""} (Day ${node.billing_reset_day})</span>
+          </div>
+          ${node.traffic_quota_bytes > 0 ? `<div class="bar-wrap" style="margin-bottom:10px;"><div class="bar-fill" style="width:${trafficBarPct}%;background:var(--blue)"></div></div>` : ""}
+          ${renderDualChart(netRxRates, netTxRates, "#3fb950", "#bc8cff", null, false)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDualChart(seriesA, seriesB, colorA, colorB, fixedMax, dashedB) {
+  if (!seriesA || seriesA.length === 0) {
+    return `<svg class="spark" viewBox="0 0 300 100"><text x="12" y="55" fill="#8b9bb4" font-size="12">Waiting for telemetry...</text></svg>`;
   }
-  const maxVal = fixedMax || Math.max(1, ...values, ...(peakValues || []));
+  const maxVal = fixedMax || Math.max(1, ...seriesA, ...(seriesB || []));
   const toPoints = (arr) => {
     const step = arr.length > 1 ? 300 / (arr.length - 1) : 300;
     return arr.map((v, i) => {
       const x = (i * step).toFixed(1);
-      const y = (95 - (Math.max(0, v || 0) / maxVal) * 85).toFixed(1);
+      const y = (94 - (Math.max(0, v || 0) / maxVal) * 84).toFixed(1);
       return `${x},${y}`;
     }).join(" ");
   };
-  const peakLine = peakValues && peakValues.length === values.length
-    ? `<polyline fill="none" stroke="${color}" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="4 3" points="${toPoints(peakValues)}" />`
+  const lineB = seriesB && seriesB.length === seriesA.length
+    ? `<polyline fill="none" stroke="${colorB}" stroke-opacity="${dashedB ? "0.45" : "0.9"}" stroke-width="${dashedB ? "1.5" : "2"}" ${dashedB ? 'stroke-dasharray="4 3"' : ""} points="${toPoints(seriesB)}" />`
     : "";
-  return `<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none">${peakLine}<polyline fill="none" stroke="${color}" stroke-width="2" points="${toPoints(values)}" /></svg>`;
+  return `<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none">${lineB}<polyline fill="none" stroke="${colorA}" stroke-width="2" points="${toPoints(seriesA)}" /></svg>`;
 }
 
 function renderPublicView() {

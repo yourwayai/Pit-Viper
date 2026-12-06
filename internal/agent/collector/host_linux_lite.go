@@ -12,12 +12,15 @@ import (
 
 // LinuxHostCollector reads Linux /proc and statfs directly with a reusable 8 KiB buffer.
 type LinuxHostCollector struct {
-	buf       [8192]byte
-	hasPrev   bool
-	prevCPU   CPUJiffies
-	prevNetRx uint64
-	prevNetTx uint64
-	prevTS    time.Time
+	buf           [8192]byte
+	hasPrev       bool
+	prevCPU       CPUTimes
+	prevCoreCPUs  []CPUTimes
+	prevNetRx     uint64
+	prevNetTx     uint64
+	prevDiskRead  uint64
+	prevDiskWrite uint64
+	prevTS        time.Time
 }
 
 // NewHostCollector constructs the read-only Linux /proc host collector.
@@ -25,7 +28,7 @@ func NewHostCollector() *LinuxHostCollector {
 	return &LinuxHostCollector{}
 }
 
-// Sample reads CPU, memory, load, root disk usage, and NIC counters into the reusable buffer.
+// Sample reads CPU, per-core CPU, memory/swap, load, uptime, disk space/IO, thermal, and NIC counters.
 func (c *LinuxHostCollector) Sample(ctx context.Context) (HostSample, error) {
 	if err := ctx.Err(); err != nil {
 		return HostSample{}, err
@@ -34,29 +37,58 @@ func (c *LinuxHostCollector) Sample(ctx context.Context) (HostSample, error) {
 	now := time.Now()
 	out := HostSample{TS: now}
 
+	var dt float64
+	if c.hasPrev {
+		dt = now.Sub(c.prevTS).Seconds()
+	}
+
 	if data, err := c.readProcFile("/proc/stat"); err == nil {
-		if cores := ParseProcStatCores(data); cores > 0 {
-			out.CPUCores = cores
-		}
-		if jiffies, ok := ParseProcStat(data); ok {
+		if agg, cores, ok := ParseProcStatAll(data); ok {
+			out.CPUCores = len(cores)
 			if c.hasPrev {
-				out.CPUPct = ComputeCPUPct(c.prevCPU, jiffies)
+				bd := ComputeCPUBreakdown(c.prevCPU, agg)
+				out.CPUPct = bd.TotalPct
+				out.CPUUserPct = bd.UserPct
+				out.CPUSysPct = bd.SysPct
+				out.CPUIOWaitPct = bd.IOwaitPct
+				out.CPUStealPct = bd.StealPct
+				if len(c.prevCoreCPUs) == len(cores) && len(cores) > 0 {
+					out.CoreCPUPcts = make([]float64, len(cores))
+					for i := range cores {
+						out.CoreCPUPcts[i] = ComputeCPUBreakdown(c.prevCoreCPUs[i], cores[i]).TotalPct
+					}
+				}
 			}
-			c.prevCPU = jiffies
+			c.prevCPU = agg
+			c.prevCoreCPUs = append(c.prevCoreCPUs[:0], cores...)
 		}
 	}
 
 	if data, err := c.readProcFile("/proc/meminfo"); err == nil {
-		if used, total, pct, ok := ParseProcMeminfo(data); ok {
-			out.MemUsedBytes = used
-			out.MemTotalBytes = total
-			out.MemPct = pct
+		if m, ok := ParseProcMeminfoDetailed(data); ok {
+			out.MemUsedBytes = m.UsedBytes
+			out.MemCachedBytes = m.CachedBytes
+			out.MemBuffersBytes = m.BuffersBytes
+			out.MemTotalBytes = m.TotalBytes
+			out.MemPct = m.UsedPct
+			out.SwapUsedBytes = m.SwapUsedBytes
+			out.SwapTotalBytes = m.SwapTotalBytes
 		}
 	}
 
 	if data, err := c.readProcFile("/proc/loadavg"); err == nil {
-		if load1, ok := ParseProcLoadavg(data); ok {
-			out.Load1 = load1
+		if ld, ok := ParseProcLoadavgDetailed(data); ok {
+			out.Load1 = ld.Load1
+			out.Load5 = ld.Load5
+			out.Load15 = ld.Load15
+			out.TasksRunning = ld.TasksRunning
+			out.TasksTotal = ld.TasksTotal
+		}
+	}
+
+	if data, err := c.readProcFile("/proc/uptime"); err == nil {
+		if up, ok := ParseProcUptime(data); ok {
+			out.UptimeSec = up
 		}
 	}
 
@@ -73,23 +105,43 @@ func (c *LinuxHostCollector) Sample(ctx context.Context) (HostSample, error) {
 		}
 	}
 
+	if data, err := c.readProcFile("/proc/diskstats"); err == nil {
+		if rd, wr, ok := ParseProcDiskstats(data); ok {
+			out.DiskReadBytes = rd
+			out.DiskWriteBytes = wr
+			if c.hasPrev && dt > 0 {
+				if rd >= c.prevDiskRead {
+					out.DiskReadRate = float64(rd-c.prevDiskRead) / dt
+				}
+				if wr >= c.prevDiskWrite {
+					out.DiskWriteRate = float64(wr-c.prevDiskWrite) / dt
+				}
+			}
+			c.prevDiskRead = rd
+			c.prevDiskWrite = wr
+		}
+	}
+
 	if data, err := c.readProcFile("/proc/net/dev"); err == nil {
 		if rx, tx, ok := ParseProcNetDev(data); ok {
 			out.NetRxBytes = rx
 			out.NetTxBytes = tx
-			if c.hasPrev {
-				dt := now.Sub(c.prevTS).Seconds()
-				if dt > 0 {
-					if rx >= c.prevNetRx {
-						out.NetRxRate = float64(rx-c.prevNetRx) / dt
-					}
-					if tx >= c.prevNetTx {
-						out.NetTxRate = float64(tx-c.prevNetTx) / dt
-					}
+			if c.hasPrev && dt > 0 {
+				if rx >= c.prevNetRx {
+					out.NetRxRate = float64(rx-c.prevNetRx) / dt
+				}
+				if tx >= c.prevNetTx {
+					out.NetTxRate = float64(tx-c.prevNetTx) / dt
 				}
 			}
 			c.prevNetRx = rx
 			c.prevNetTx = tx
+		}
+	}
+
+	if data, err := c.readProcFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
+		if tempC, ok := ParseThermalMillideg(data); ok {
+			out.TempC = tempC
 		}
 	}
 

@@ -116,28 +116,59 @@ func (c *Client) encodeMetricEnvelope(ts int64, s aggregator.WindowSummary) {
 	b.Write(strconv.AppendInt(nil, int64(s.CPUCores), 10))
 	appendFloatField(b, `,"cpu_avg_pct":`, s.CPUAvgPct)
 	appendFloatField(b, `,"cpu_max_pct":`, s.CPUMaxPct)
+	appendFloatField(b, `,"cpu_user_pct":`, s.CPUUserPct)
+	appendFloatField(b, `,"cpu_sys_pct":`, s.CPUSysPct)
+	appendFloatField(b, `,"cpu_iowait_pct":`, s.CPUIOWaitPct)
+	appendFloatField(b, `,"cpu_steal_pct":`, s.CPUStealPct)
+	if len(s.CoreCPUPcts) > 0 {
+		b.WriteString(`,"core_cpu_pcts":[`)
+		for i, v := range s.CoreCPUPcts {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.Write(strconv.AppendFloat(nil, v, 'f', 1, 64))
+		}
+		b.WriteByte(']')
+	}
 	appendFloatField(b, `,"mem_avg_pct":`, s.MemAvgPct)
 	appendFloatField(b, `,"mem_max_pct":`, s.MemMaxPct)
-	b.WriteString(`,"mem_total_bytes":`)
-	b.Write(strconv.AppendUint(nil, s.MemTotalBytes, 10))
+	appendUintField(b, `,"mem_cached_bytes":`, s.MemCachedBytes)
+	appendUintField(b, `,"mem_buffers_bytes":`, s.MemBuffersBytes)
+	appendUintField(b, `,"mem_total_bytes":`, s.MemTotalBytes)
+	appendUintField(b, `,"swap_used_bytes":`, s.SwapUsedBytes)
+	appendUintField(b, `,"swap_total_bytes":`, s.SwapTotalBytes)
 	appendFloatField(b, `,"disk_avg_pct":`, s.DiskAvgPct)
 	appendFloatField(b, `,"disk_max_pct":`, s.DiskMaxPct)
-	b.WriteString(`,"disk_total_bytes":`)
-	b.Write(strconv.AppendUint(nil, s.DiskTotalBytes, 10))
+	appendUintField(b, `,"disk_total_bytes":`, s.DiskTotalBytes)
+	appendFloatField(b, `,"disk_read_rate":`, s.DiskReadRate)
+	appendFloatField(b, `,"disk_write_rate":`, s.DiskWriteRate)
 	appendFloatField(b, `,"load1_avg":`, s.Load1Avg)
 	appendFloatField(b, `,"load1_max":`, s.Load1Max)
+	appendFloatField(b, `,"load5":`, s.Load5)
+	appendFloatField(b, `,"load15":`, s.Load15)
+	b.WriteString(`,"tasks_running":`)
+	b.Write(strconv.AppendInt(nil, int64(s.TasksRunning), 10))
+	b.WriteString(`,"tasks_total":`)
+	b.Write(strconv.AppendInt(nil, int64(s.TasksTotal), 10))
+	appendUintField(b, `,"uptime_sec":`, s.UptimeSec)
+	if s.TempC > 0 {
+		appendFloatField(b, `,"temp_c":`, s.TempC)
+	}
 	appendFloatField(b, `,"net_rx_rate":`, s.NetRxRate)
 	appendFloatField(b, `,"net_tx_rate":`, s.NetTxRate)
-	b.WriteString(`,"raw_rx_bytes":`)
-	b.Write(strconv.AppendUint(nil, s.NetRxBytes, 10))
-	b.WriteString(`,"raw_tx_bytes":`)
-	b.Write(strconv.AppendUint(nil, s.NetTxBytes, 10))
+	appendUintField(b, `,"raw_rx_bytes":`, s.NetRxBytes)
+	appendUintField(b, `,"raw_tx_bytes":`, s.NetTxBytes)
 	b.WriteString(`}}`)
 }
 
 func appendFloatField(b *bytes.Buffer, prefix string, v float64) {
 	b.WriteString(prefix)
 	b.Write(strconv.AppendFloat(nil, v, 'f', 2, 64))
+}
+
+func appendUintField(b *bytes.Buffer, prefix string, v uint64) {
+	b.WriteString(prefix)
+	b.Write(strconv.AppendUint(nil, v, 10))
 }
 
 func (c *Client) buildHTTPRequest(path string, ts int64, nonce, sig string, body []byte) {

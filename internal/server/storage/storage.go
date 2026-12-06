@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS metrics_raw (
 	load1_avg REAL NOT NULL,
 	net_rx_rate REAL NOT NULL DEFAULT 0,
 	net_tx_rate REAL NOT NULL DEFAULT 0,
+	detail_json TEXT NOT NULL DEFAULT '{}',
 	PRIMARY KEY (node_id, ts)
 ) STRICT, WITHOUT ROWID;
 

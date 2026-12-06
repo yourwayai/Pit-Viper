@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -170,7 +171,7 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 			n.public_region, n.public_sort_order, n.cpu_cores, n.mem_total_bytes, n.disk_total_bytes,
 			n.last_seen_ts, n.created_ts,
 			m.ts, m.cpu_avg_pct, m.cpu_max_pct, m.mem_avg_pct, m.mem_max_pct,
-			m.disk_avg_pct, m.disk_max_pct, m.load1_avg, m.net_rx_rate, m.net_tx_rate
+			m.disk_avg_pct, m.disk_max_pct, m.load1_avg, m.net_rx_rate, m.net_tx_rate, m.detail_json
 		FROM nodes n
 		LEFT JOIN metrics_raw m
 			ON m.node_id = n.id
@@ -189,6 +190,7 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 		var pubEnabled int
 		var mTS sql.NullInt64
 		var cpuAvg, cpuMax, memAvg, memMax, diskAvg, diskMax, load1, rxRate, txRate sql.NullFloat64
+		var detailJSON sql.NullString
 
 		if err := rows.Scan(
 			&item.ID, &item.Name, &item.ReportIntervalSec, &item.BillingResetDay, &item.BillingMode,
@@ -196,7 +198,7 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 			&item.PublicRegion, &item.PublicSortOrder, &item.CPUCores, &item.MemTotalBytes, &item.DiskTotalBytes,
 			&item.LastSeenTS, &item.CreatedTS,
 			&mTS, &cpuAvg, &cpuMax, &memAvg, &memMax,
-			&diskAvg, &diskMax, &load1, &rxRate, &txRate,
+			&diskAvg, &diskMax, &load1, &rxRate, &txRate, &detailJSON,
 		); err != nil {
 			return nil, err
 		}
@@ -217,6 +219,7 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 				Load1Avg:   load1.Float64,
 				NetRxRate:  rxRate.Float64,
 				NetTxRate:  txRate.Float64,
+				Detail:     decodeMetricDetail(detailJSON.String),
 			}
 		}
 
@@ -242,7 +245,7 @@ func (s *Store) ListNodesWithLatest(ctx context.Context, now time.Time) ([]NodeS
 func (s *Store) QueryNodeMetrics(ctx context.Context, nodeID string, fromTS, toTS int64) ([]MetricPoint, error) {
 	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT node_id, ts, cpu_avg_pct, cpu_max_pct, mem_avg_pct, mem_max_pct,
-		       disk_avg_pct, disk_max_pct, load1_avg, net_rx_rate, net_tx_rate
+		       disk_avg_pct, disk_max_pct, load1_avg, net_rx_rate, net_tx_rate, detail_json
 		FROM metrics_raw
 		WHERE node_id = ? AND ts >= ? AND ts <= ?
 		ORDER BY ts ASC
@@ -255,16 +258,29 @@ func (s *Store) QueryNodeMetrics(ctx context.Context, nodeID string, fromTS, toT
 	var out []MetricPoint
 	for rows.Next() {
 		var pt MetricPoint
+		var detailJSON string
 		if err := rows.Scan(
 			&pt.NodeID, &pt.TS, &pt.CPUAvgPct, &pt.CPUMaxPct,
 			&pt.MemAvgPct, &pt.MemMaxPct, &pt.DiskAvgPct, &pt.DiskMaxPct,
-			&pt.Load1Avg, &pt.NetRxRate, &pt.NetTxRate,
+			&pt.Load1Avg, &pt.NetRxRate, &pt.NetTxRate, &detailJSON,
 		); err != nil {
 			return nil, err
 		}
+		pt.Detail = decodeMetricDetail(detailJSON)
 		out = append(out, pt)
 	}
 	return out, rows.Err()
+}
+
+func decodeMetricDetail(raw string) *MetricDetail {
+	if raw == "" || raw == "{}" {
+		return nil
+	}
+	var d MetricDetail
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		return nil
+	}
+	return &d
 }
 
 // GetPublicConfig reads the singleton public status configuration.
