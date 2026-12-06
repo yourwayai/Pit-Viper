@@ -101,7 +101,7 @@ func (r *DefaultProbeRunner) runHTTPProbe(ctx context.Context, kind, rawTarget s
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	var expireDays *int
-	var rwConn net.Conn = conn
+	rwConn := conn
 
 	if scheme == "https" {
 		var leafNotAfter time.Time
