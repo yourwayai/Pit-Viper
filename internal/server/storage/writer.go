@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/yourwayai/Pit-Viper/internal/protocol"
 	"time"
 )
 
@@ -34,23 +35,25 @@ type NodeRecord struct {
 
 // MetricDetail stores rich btop-style breakdown telemetry (admin-only, omitted from public DTOs).
 type MetricDetail struct {
-	CPUUserPct      float64   `json:"cpu_user_pct,omitempty"`
-	CPUSysPct       float64   `json:"cpu_sys_pct,omitempty"`
-	CPUIOWaitPct    float64   `json:"cpu_iowait_pct,omitempty"`
-	CPUStealPct     float64   `json:"cpu_steal_pct,omitempty"`
-	CoreCPUPcts     []float64 `json:"core_cpu_pcts,omitempty"`
-	MemCachedBytes  uint64    `json:"mem_cached_bytes,omitempty"`
-	MemBuffersBytes uint64    `json:"mem_buffers_bytes,omitempty"`
-	SwapUsedBytes   uint64    `json:"swap_used_bytes,omitempty"`
-	SwapTotalBytes  uint64    `json:"swap_total_bytes,omitempty"`
-	DiskReadRate    float64   `json:"disk_read_rate,omitempty"`
-	DiskWriteRate   float64   `json:"disk_write_rate,omitempty"`
-	Load5           float64   `json:"load5,omitempty"`
-	Load15          float64   `json:"load15,omitempty"`
-	TasksRunning    int       `json:"tasks_running,omitempty"`
-	TasksTotal      int       `json:"tasks_total,omitempty"`
-	UptimeSec       uint64    `json:"uptime_sec,omitempty"`
-	TempC           float64   `json:"temp_c,omitempty"`
+	Containers      []protocol.ContainerMetric `json:"containers,omitempty"`
+	DiskSMART       []protocol.DiskSMARTMetric `json:"disk_smart,omitempty"`
+	CPUUserPct      float64                    `json:"cpu_user_pct,omitempty"`
+	CPUSysPct       float64                    `json:"cpu_sys_pct,omitempty"`
+	CPUIOWaitPct    float64                    `json:"cpu_iowait_pct,omitempty"`
+	CPUStealPct     float64                    `json:"cpu_steal_pct,omitempty"`
+	CoreCPUPcts     []float64                  `json:"core_cpu_pcts,omitempty"`
+	MemCachedBytes  uint64                     `json:"mem_cached_bytes,omitempty"`
+	MemBuffersBytes uint64                     `json:"mem_buffers_bytes,omitempty"`
+	SwapUsedBytes   uint64                     `json:"swap_used_bytes,omitempty"`
+	SwapTotalBytes  uint64                     `json:"swap_total_bytes,omitempty"`
+	DiskReadRate    float64                    `json:"disk_read_rate,omitempty"`
+	DiskWriteRate   float64                    `json:"disk_write_rate,omitempty"`
+	Load5           float64                    `json:"load5,omitempty"`
+	Load15          float64                    `json:"load15,omitempty"`
+	TasksRunning    int                        `json:"tasks_running,omitempty"`
+	TasksTotal      int                        `json:"tasks_total,omitempty"`
+	UptimeSec       uint64                     `json:"uptime_sec,omitempty"`
+	TempC           float64                    `json:"temp_c,omitempty"`
 }
 
 // MetricPoint represents a single aggregated host telemetry sample to persist.

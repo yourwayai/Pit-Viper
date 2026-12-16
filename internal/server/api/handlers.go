@@ -168,6 +168,8 @@ func (s *server) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 				TasksTotal:      report.TasksTotal,
 				UptimeSec:       report.UptimeSec,
 				TempC:           report.TempC,
+				Containers:      report.Containers,
+				DiskSMART:       report.DiskSMART,
 			},
 			HasRawCounters: true,
 			RawRxBytes:     report.RawRxBytes,

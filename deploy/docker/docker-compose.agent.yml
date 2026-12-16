@@ -42,7 +42,7 @@ services:
       - PITVIPER_SERVER_URL=${PITVIPER_SERVER_URL}
       - PITVIPER_NODE_ID=${PITVIPER_NODE_ID}
       - PITVIPER_AGENT_SECRET=${PITVIPER_AGENT_SECRET}
-      - DOCKER_HOST=tcp://docker-socket-proxy:2375
+      - PITVIPER_CONTAINER_PROXY_URL=http://docker-socket-proxy:2375
     networks:
       - socket_internal
       - outbound
