@@ -5,6 +5,7 @@ const state = {
   selectedNodeId: null,
   selectedMetrics: [],
   selectedProbes: [],
+  liveStream: null,
   publicStatus: null,
   mode: "auto", // auto | admin | public
   autoRefresh: true,
@@ -394,6 +395,7 @@ function renderAdminView() {
   viewRoot.innerHTML = `<div class="grid">${cards}</div>${detailHTML}`;
 
   const selectNode = async (id) => {
+    stopLiveStream();
     state.selectedNodeId = id;
     await loadAdminNodes();
     render();
@@ -418,7 +420,9 @@ function renderAdminView() {
     };
   }
   const closeBtn = document.getElementById("btn-close-detail");
-  if (closeBtn) closeBtn.onclick = () => { state.selectedNodeId = null; render(); };
+  if (closeBtn) closeBtn.onclick = () => { stopLiveStream(); state.selectedNodeId = null; render(); };
+  const liveBtn = document.getElementById("btn-live-stream");
+  if (liveBtn) liveBtn.onclick = () => startLiveStream(liveBtn.getAttribute("data-node-id"));
   const rotateBtn = document.getElementById("btn-rotate-secret");
   if (rotateBtn) {
     rotateBtn.onclick = () => openRotateSecretModal(rotateBtn.getAttribute("data-node-id"), rotateBtn.getAttribute("data-node-name"));
@@ -503,6 +507,10 @@ function renderBtopCockpit() {
           <button type="button" id="btn-close-detail">Close</button>
         </div>
       </div>
+      <div class="btop-header">
+        <button type="button" id="btn-live-stream" data-node-id="${escapeHTML(node.id)}">Start 1s Live Stream</button>
+        <span id="live-stream-output" class="small" aria-live="polite">Live stream is off.</span>
+      </div>
 
       <div class="btop-grid">
         <div class="btop-box">
@@ -580,6 +588,26 @@ function renderBtopCockpit() {
       ${renderProbesSection(node)}
     </section>
   `;
+}
+
+function stopLiveStream() {
+  if (state.liveStream) state.liveStream.close();
+  state.liveStream = null;
+}
+
+function startLiveStream(nodeID) {
+  stopLiveStream();
+  const target = document.getElementById("live-stream-output");
+  if (!target) return;
+  target.textContent = "Connecting…";
+  const stream = new EventSource(`/api/v1/admin/nodes/${encodeURIComponent(nodeID)}/stream`);
+  state.liveStream = stream;
+  stream.onmessage = (event) => {
+    const m = JSON.parse(event.data);
+    const containers = m.containers || [];
+    target.textContent = `CPU ${fmtPct(m.cpu_avg_pct)} · RAM ${fmtPct(m.mem_avg_pct)} · Load ${Number(m.load1_avg || 0).toFixed(2)} · ${containers.length} containers · ${new Date(Number(m.ts)*1000).toLocaleTimeString()}`;
+  };
+  stream.onerror = () => { if (target.isConnected) target.textContent = "Live stream reconnecting…"; };
 }
 
 function renderProbesSection(node) {

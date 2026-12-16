@@ -24,6 +24,40 @@ var smartCache []collector.DiskHealth
 
 func applyRuntimeTuning() {}
 
+func streamMetricEnvelope(s collector.HostSample) []byte {
+	b, err := json.Marshal(protocol.MetricReportPayload{TS: s.TS.Unix(), SampleCount: 1, OSInfo: s.OSInfo, CPUCores: s.CPUCores, CPUAvgPct: s.CPUPct, CPUMaxPct: s.CPUPct, CPUUserPct: s.CPUUserPct, CPUSysPct: s.CPUSysPct, CPUIOWaitPct: s.CPUIOWaitPct, CPUStealPct: s.CPUStealPct, CoreCPUPcts: s.CoreCPUPcts, MemAvgPct: s.MemPct, MemMaxPct: s.MemPct, MemTotalBytes: s.MemTotalBytes, SwapUsedBytes: s.SwapUsedBytes, SwapTotalBytes: s.SwapTotalBytes, DiskAvgPct: s.DiskPct, DiskMaxPct: s.DiskPct, DiskTotalBytes: s.DiskTotalBytes, Load1Avg: s.Load1, Load1Max: s.Load1, Load5: s.Load5, Load15: s.Load15, TasksRunning: s.TasksRunning, TasksTotal: s.TasksTotal, UptimeSec: s.UptimeSec, TempC: s.TempC, NetRxRate: s.NetRxRate, NetTxRate: s.NetTxRate, RawRxBytes: s.NetRxBytes, RawTxBytes: s.NetTxBytes})
+	if err != nil {
+		return nil
+	}
+	env := protocol.Envelope{Version: protocol.ProtocolVersion, Type: protocol.MsgMetricReport, TS: s.TS.Unix(), Payload: b}
+	out, err := json.Marshal(env)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func runWebSocket(ctx context.Context, client *transport.Client, outgoing <-chan []byte, commands chan<- agentDownlink) {
+	cmds := make(chan protocol.DownlinkCommand, 4)
+	go func() {
+		for c := range cmds {
+			select {
+			case commands <- agentDownlink{Type: c.Type, Payload: c.Payload}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	client.RunWebSocket(ctx, outgoing, cmds)
+}
+
+func handleProbeDownlink(cmd agentDownlink, apply func(*protocol.UpdateProbesPayload)) {
+	var p protocol.UpdateProbesPayload
+	if json.Unmarshal(cmd.Payload, &p) == nil && p.ValidateAndClamp() == nil {
+		apply(&p)
+	}
+}
+
 func sendSummary(ctx context.Context, client *transport.Client, now time.Time, summary aggregator.WindowSummary, probeRev int64) (*protocol.UpdateProbesPayload, error) {
 	containers, _ := containerCollector.Collect(ctx)
 	smartCacheMu.Lock()

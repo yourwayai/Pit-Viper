@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"os"
 	"os/signal"
@@ -19,6 +20,11 @@ var (
 	version = "dev"
 	commit  = "none"
 )
+
+type agentDownlink struct {
+	Type    string
+	Payload json.RawMessage
+}
 
 func main() {
 	applyRuntimeTuning()
@@ -43,6 +49,12 @@ func main() {
 	_, _ = hostCollector.Sample(ctx)
 
 	probeSched := collector.NewProbeScheduler(collector.NewProbeRunner())
+	streamOut := make(chan []byte, 2)
+	streamCommands := make(chan agentDownlink, 4)
+	if client != nil {
+		go runWebSocket(ctx, client, streamOut, streamCommands)
+	}
+	var streamUntil time.Time
 
 	var agg aggregator.WindowAggregator
 	log.Printf("pit-viper-agent (%s, %s, %s) started (report_interval=%s)", agentFlavor, version, commit, reportInterval)
@@ -74,6 +86,41 @@ func main() {
 				continue
 			}
 			agg.Add(sample)
+			if time.Now().Before(streamUntil) && client != nil {
+				if frame := streamMetricEnvelope(sample); frame != nil {
+					select {
+					case streamOut <- frame:
+					default:
+					}
+				}
+			}
+		case cmd := <-streamCommands:
+			switch cmd.Type {
+			case protocol.CmdSetStream:
+				var cfg struct {
+					Enabled    bool `json:"enabled"`
+					IntervalMS int  `json:"interval_ms"`
+					TTLSec     int  `json:"ttl_sec"`
+				}
+				if json.Unmarshal(cmd.Payload, &cfg) == nil {
+					if cfg.IntervalMS < protocol.MinStreamIntervalMS {
+						cfg.IntervalMS = protocol.MinStreamIntervalMS
+					}
+					if cfg.TTLSec <= 0 {
+						cfg.TTLSec = 60
+					}
+					if cfg.TTLSec > protocol.MaxStreamTTLSec {
+						cfg.TTLSec = protocol.MaxStreamTTLSec
+					}
+					if cfg.Enabled {
+						streamUntil = time.Now().Add(time.Duration(cfg.TTLSec) * time.Second)
+					} else {
+						streamUntil = time.Time{}
+					}
+				}
+			case protocol.CmdUpdateProbes:
+				handleProbeDownlink(cmd, applyProbes)
+			}
 		case now := <-reportTicker.C:
 			summary, ok := agg.Flush()
 			if !ok || client == nil {

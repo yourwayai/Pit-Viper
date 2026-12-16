@@ -96,6 +96,7 @@ type server struct {
 	loginLimiter    *ipRateLimiter
 	publicLimiter   *ipRateLimiter
 	publicCache     publicCacheState
+	streams         *liveStreamHub
 	now             func() time.Time
 }
 
@@ -126,6 +127,7 @@ func NewRouter(opts Options) http.Handler {
 		loginLimiter:    newIPRateLimiter(loginLimit, time.Minute),
 		publicLimiter:   newIPRateLimiter(pubLimit, time.Minute),
 		now:             time.Now,
+		streams:         newLiveStreamHub(),
 	}
 
 	mux := http.NewServeMux()
@@ -136,6 +138,8 @@ func NewRouter(opts Options) http.Handler {
 
 	// Agent ingest routes
 	mux.HandleFunc("POST /agent/report", s.handleAgentReport)
+	mux.HandleFunc("GET /agent/ws", s.handleAgentWebSocket)
+	mux.HandleFunc("GET /api/v1/admin/nodes/{id}/stream", s.requireAdmin(s.handleNodeStream))
 	mux.HandleFunc("/agent/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "agent hmac authentication required")
 	})

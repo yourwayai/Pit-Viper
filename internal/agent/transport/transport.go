@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/yourwayai/Pit-Viper/internal/protocol"
 )
 
@@ -26,6 +27,83 @@ type Client struct {
 	nodeID     string
 	secret     []byte
 	httpClient *http.Client
+}
+
+// DialWebSocket opens the authenticated long-lived agent channel. The channel carries
+// only the existing telemetry envelope and the protocol's read-only command whitelist.
+func (c *Client) DialWebSocket(ctx context.Context) (*websocket.Conn, error) {
+	u := c.serverURL + "/agent/ws"
+	u = strings.Replace(u, "https://", "wss://", 1)
+	u = strings.Replace(u, "http://", "ws://", 1)
+	if !strings.HasPrefix(u, "ws://") && !strings.HasPrefix(u, "wss://") {
+		return nil, errors.New("invalid websocket server URL")
+	}
+	ts := time.Now().Unix()
+	nonce, err := randomHexNonce(16)
+	if err != nil {
+		return nil, err
+	}
+	canonical := protocol.CanonicalString(http.MethodGet, "/agent/ws", c.nodeID, ts, nonce, nil)
+	headers := http.Header{}
+	headers.Set(protocol.HeaderNodeID, c.nodeID)
+	headers.Set(protocol.HeaderTimestamp, strconv.FormatInt(ts, 10))
+	headers.Set(protocol.HeaderNonce, nonce)
+	headers.Set(protocol.HeaderSignature, protocol.Sign(c.secret, canonical))
+	conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.httpClient, HTTPHeader: headers})
+	return conn, err
+}
+
+// RunWebSocket reconnects with backoff and multiplexes ephemeral metric frames and downlink commands.
+func (c *Client) RunWebSocket(ctx context.Context, outgoing <-chan []byte, commands chan<- protocol.DownlinkCommand) {
+	for ctx.Err() == nil {
+		conn, err := c.DialWebSocket(ctx)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+				continue
+			}
+		}
+		readErr := make(chan error, 1)
+		go func() {
+			for {
+				_, b, e := conn.Read(ctx)
+				if e != nil {
+					select {
+					case readErr <- e:
+					default:
+					}
+					return
+				}
+				var cmd protocol.DownlinkCommand
+				if json.Unmarshal(b, &cmd) == nil && protocol.IsAllowedDownlinkCommand(cmd.Type) {
+					select {
+					case commands <- cmd:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}()
+		connected := true
+		for connected {
+			select {
+			case <-ctx.Done():
+				connected = false
+			case <-readErr:
+				connected = false
+			case b := <-outgoing:
+				wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				e := conn.Write(wctx, websocket.MessageText, b)
+				cancel()
+				if e != nil {
+					connected = false
+				}
+			}
+		}
+		_ = conn.Close(websocket.StatusGoingAway, "reconnect")
+	}
 }
 
 // NewClient creates an outbound-only agent transport client.
