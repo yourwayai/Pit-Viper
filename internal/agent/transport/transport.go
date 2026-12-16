@@ -91,7 +91,8 @@ func (c *Client) RunWebSocket(ctx context.Context, outgoing <-chan []byte, comma
 			select {
 			case <-ctx.Done():
 				connected = false
-			case <-readErr:
+			case readErr := <-readErr:
+				_ = readErr
 				connected = false
 			case b := <-outgoing:
 				wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
