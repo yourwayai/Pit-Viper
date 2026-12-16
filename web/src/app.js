@@ -227,6 +227,7 @@ function renderNav() {
       <button type="button" id="btn-auto" aria-pressed="${state.autoRefresh}" class="${state.autoRefresh ? "active" : ""}">Auto 10s: ${state.autoRefresh ? "On" : "Off"}</button>
       <button type="button" id="btn-refresh">Refresh</button>
       <button type="button" id="btn-alerts">Alerts</button>
+      <button type="button" id="btn-api-keys">API Keys</button>
       <button type="button" id="btn-backup-db">Backup DB</button>
       <button type="button" id="btn-public-view">Public View</button>
       <button type="button" id="btn-public-cfg">Public Settings</button>
@@ -248,6 +249,7 @@ function renderNav() {
       }
     };
     document.getElementById("btn-alerts").onclick = () => openAlertsModal("channels");
+    document.getElementById("btn-api-keys").onclick = openAPIKeysModal;
     document.getElementById("btn-backup-db").onclick = downloadHotBackup;
     document.getElementById("btn-public-view").onclick = async () => {
       await tryLoadPublic();
@@ -964,6 +966,18 @@ function openAddProbeModal(nodeId, nodeName) {
       document.getElementById("prb-err").textContent = err.message;
     }
   };
+}
+
+async function openAPIKeysModal(createdToken = "") {
+  try {
+    const res = await apiFetch("/api/v1/admin/api-keys");
+    const keys = res.keys || [];
+    const rows = keys.map((k) => `<div class="list-item"><div><strong>${escapeHTML(k.name)}</strong><div class="small mono">${escapeHTML(k.prefix)}… · created ${new Date(k.created_ts*1000).toLocaleDateString()}</div></div><button type="button" class="danger btn-delete-api-key" data-id="${escapeHTML(k.id)}">Revoke</button></div>`).join("");
+    openModal(`<div class="modal"><div class="modal-head"><div><h2>Read-only API Keys</h2><p class="small">Tokens can read node and history endpoints. Full token is shown only once.</p></div><button type="button" id="api-keys-close">Close</button></div>${createdToken ? `<div class="list-item"><div><strong>Copy this token now</strong><pre class="mono">${escapeHTML(createdToken)}</pre></div></div>` : ""}<div class="list-stack">${rows || '<div class="small">No API keys created.</div>'}</div><form id="api-key-form" style="border-top:1px solid var(--border);padding-top:12px;"><label for="api-key-name">Key name</label><input id="api-key-name" maxlength="80" required placeholder="Monitoring integration"/><div id="api-key-error" class="err" role="alert"></div><div class="row-end"><button type="submit" class="primary">Create read-only key</button></div></form></div>`, "#api-key-name");
+    document.getElementById("api-keys-close").onclick = closeModal;
+    document.getElementById("api-key-form").onsubmit = async (e) => { e.preventDefault(); try { const out=await apiFetch("/api/v1/admin/api-keys",{method:"POST",body:JSON.stringify({name:document.getElementById("api-key-name").value})}); openAPIKeysModal(out.token); } catch(err) { document.getElementById("api-key-error").textContent=err.message; } };
+    for (const btn of modalRoot.querySelectorAll(".btn-delete-api-key")) btn.onclick = async () => { await apiFetch(`/api/v1/admin/api-keys/${encodeURIComponent(btn.dataset.id)}`,{method:"DELETE"}); openAPIKeysModal(); };
+  } catch(err) { showBanner(err.message,"error"); }
 }
 
 async function openAlertsModal(activeTab = "channels") {

@@ -491,7 +491,11 @@ func (s *server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	points, err := s.opts.Store.QueryNodeMetrics(r.Context(), nodeID, fromTS, toTS)
+	span := r.URL.Query().Get("span")
+	if span == "" {
+		span = storage.HistoryAuto
+	}
+	points, err := s.opts.Store.QueryNodeMetricsSpan(r.Context(), nodeID, fromTS, toTS, now, span)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to query metrics")
 		return

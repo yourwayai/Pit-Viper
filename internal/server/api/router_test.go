@@ -88,6 +88,56 @@ func TestHealthzAndPublicDisabled(t *testing.T) {
 	}
 }
 
+func TestReadOnlyAPIKeyLifecycle(t *testing.T) {
+	h, _, _ := newTestRouterWithStore(t)
+	cookie, csrf := loginTestAdmin(t, h)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/api-keys", strings.NewReader(`{"name":"integration"}`))
+	req.AddCookie(cookie)
+	req.Header.Set("X-CSRF-Token", csrf)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create key: %d %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Key   storage.APIKeyRecord `json:"key"`
+		Token string               `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(body.Token, "pv_ro_") {
+		t.Fatalf("unexpected token prefix %q", body.Token)
+	}
+	read := httptest.NewRequest(http.MethodGet, "/api/v1/ro/nodes", nil)
+	read.Header.Set("Authorization", "Bearer "+body.Token)
+	readRec := httptest.NewRecorder()
+	h.ServeHTTP(readRec, read)
+	if readRec.Code != http.StatusOK {
+		t.Fatalf("read endpoint: %d %s", readRec.Code, readRec.Body.String())
+	}
+	write := httptest.NewRequest(http.MethodPost, "/api/v1/ro/nodes", strings.NewReader(`{}`))
+	write.Header.Set("Authorization", "Bearer "+body.Token)
+	writeRec := httptest.NewRecorder()
+	h.ServeHTTP(writeRec, write)
+	if writeRec.Code == http.StatusOK {
+		t.Fatal("read-only token unexpectedly authorized a write method")
+	}
+	revoke := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/api-keys/"+body.Key.ID, nil)
+	revoke.AddCookie(cookie)
+	revoke.Header.Set("X-CSRF-Token", csrf)
+	revokeRec := httptest.NewRecorder()
+	h.ServeHTTP(revokeRec, revoke)
+	if revokeRec.Code != http.StatusNoContent {
+		t.Fatalf("revoke key: %d %s", revokeRec.Code, revokeRec.Body.String())
+	}
+	again := httptest.NewRecorder()
+	h.ServeHTTP(again, read)
+	if again.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked key status=%d", again.Code)
+	}
+}
+
 func TestAdminAuthNodeLifecycleAndAgentIngest(t *testing.T) {
 	h, _, _ := newTestRouterWithStore(t)
 

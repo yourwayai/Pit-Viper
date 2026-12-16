@@ -238,7 +238,7 @@ func TestDownsampleAndPruneConsistency(t *testing.T) {
 	}
 
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	oldBucketBase := now.Add(-72 * time.Hour).Truncate(15 * time.Minute).Unix()
+	oldBucketBase := now.Add(-72 * 24 * time.Hour).Truncate(15 * time.Minute).Unix()
 	recentTS := now.Add(-1 * time.Hour).Unix()
 
 	points := []MetricPoint{
@@ -252,7 +252,7 @@ func TestDownsampleAndPruneConsistency(t *testing.T) {
 		}
 	}
 
-	if err := s.DownsampleAndPrune(ctx, now, 48*time.Hour, 30*24*time.Hour, 365*24*time.Hour); err != nil {
+	if err := s.DownsampleAndPrune(ctx, now, 48*time.Hour, 100*24*time.Hour, 365*24*time.Hour); err != nil {
 		t.Fatalf("DownsampleAndPrune L0->L1: %v", err)
 	}
 
@@ -275,7 +275,7 @@ func TestDownsampleAndPruneConsistency(t *testing.T) {
 		t.Fatalf("unexpected L1 rollup: count=%d avg=%.2f max=%.2f", count15m, cpuAvg, cpuMax)
 	}
 
-	// Roll L1 (72h old) into L2 with 48h L1 retention.
+	// Roll L1 (72 days old) into L2 with 48h L1 retention.
 	if err := s.DownsampleAndPrune(ctx, now, 48*time.Hour, 48*time.Hour, 365*24*time.Hour); err != nil {
 		t.Fatalf("DownsampleAndPrune L1->L2: %v", err)
 	}
@@ -297,6 +297,22 @@ func TestDownsampleAndPruneConsistency(t *testing.T) {
 	}
 	if count1d != 2 || cpu1dAvg != 30 || cpu1dMax != 80 {
 		t.Fatalf("unexpected L2 rollup: count=%d avg=%.2f max=%.2f", count1d, cpu1dAvg, cpu1dMax)
+	}
+
+	auto, err := s.QueryNodeMetricsSpan(ctx, "node_ds", now.Add(-100*24*time.Hour).Unix(), now.Unix(), now.Unix(), HistoryAuto)
+	if err != nil {
+		t.Fatalf("auto history query: %v", err)
+	}
+	if len(auto) != 2 {
+		t.Fatalf("auto history should combine one L2 bucket and one L0 point, got %d", len(auto))
+	}
+	l0, err := s.QueryNodeMetricsSpan(ctx, "node_ds", now.Add(-100*24*time.Hour).Unix(), now.Unix(), now.Unix(), HistoryL0)
+	if err != nil || len(l0) != 1 {
+		t.Fatalf("L0 history count=%d err=%v", len(l0), err)
+	}
+	l2, err := s.QueryNodeMetricsSpan(ctx, "node_ds", now.Add(-100*24*time.Hour).Unix(), now.Unix(), now.Unix(), HistoryL2)
+	if err != nil || len(l2) != 1 {
+		t.Fatalf("L2 history count=%d err=%v", len(l2), err)
 	}
 }
 

@@ -150,6 +150,9 @@ func NewRouter(opts Options) http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/auth/me", s.requireAdmin(s.handleMe))
 
 	// Admin node & config routes
+	mux.HandleFunc("GET /api/v1/admin/api-keys", s.requireAdmin(s.handleListAPIKeys))
+	mux.HandleFunc("POST /api/v1/admin/api-keys", s.requireAdmin(s.handleCreateAPIKey))
+	mux.HandleFunc("DELETE /api/v1/admin/api-keys/{id}", s.requireAdmin(s.handleDeleteAPIKey))
 	mux.HandleFunc("GET /api/v1/admin/nodes", s.requireAdmin(s.handleListNodes))
 	mux.HandleFunc("POST /api/v1/admin/nodes", s.requireAdmin(s.handleCreateNode))
 	mux.HandleFunc("PATCH /api/v1/admin/nodes/{id}", s.requireAdmin(s.handlePatchNode))
@@ -172,6 +175,11 @@ func NewRouter(opts Options) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/admin/alerts/rules/{id}", s.requireAdmin(s.handleDeleteAlertRule))
 	mux.HandleFunc("GET /api/v1/admin/alerts/events", s.requireAdmin(s.handleListAlertEvents))
 	mux.HandleFunc("POST /api/v1/admin/system/backup", s.requireAdmin(s.handleSystemBackup))
+	mux.HandleFunc("GET /api/v1/ro/nodes", s.requireReadOnlyKey(s.handleReadOnlyNodes))
+	mux.HandleFunc("GET /api/v1/ro/nodes/{id}/metrics", s.requireReadOnlyKey(s.handleReadOnlyNodeMetrics))
+	mux.HandleFunc("/api/v1/ro/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "read-only resource not found")
+	})
 	mux.HandleFunc("GET /api/v1/admin/public-config", s.requireAdmin(s.handleGetPublicConfig))
 	mux.HandleFunc("PATCH /api/v1/admin/public-config", s.requireAdmin(s.handlePatchPublicConfig))
 
