@@ -70,6 +70,33 @@ func (l *ipRateLimiter) allow(ip string, now time.Time) (bool, int) {
 	return true, 0
 }
 
+func isTrustedProxyIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
+// rightmostUntrustedForwardedFor returns the right-most address in X-Forwarded-For
+// that is not a trusted (loopback/private) proxy, so a client-supplied left-most
+// value cannot be used to rotate identities and bypass per-IP rate limits.
+func rightmostUntrustedForwardedFor(xff string) (string, bool) {
+	var ips []net.IP
+	for _, part := range strings.Split(xff, ",") {
+		cand := strings.TrimSpace(part)
+		if parsed := net.ParseIP(cand); parsed != nil {
+			ips = append(ips, parsed)
+		}
+	}
+	if len(ips) == 0 {
+		return "", false
+	}
+	for i := len(ips) - 1; i >= 0; i-- {
+		if !isTrustedProxyIP(ips[i]) {
+			return ips[i].String(), true
+		}
+	}
+	// Entire chain is loopback/private: fall back to the original client entry.
+	return ips[0].String(), true
+}
+
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err != nil {
@@ -78,13 +105,10 @@ func clientIP(r *http.Request) string {
 	remoteIP := net.ParseIP(host)
 
 	// Only trust proxy forwarding headers when the immediate peer is loopback or private.
-	if remoteIP != nil && (remoteIP.IsLoopback() || remoteIP.IsPrivate()) {
+	if remoteIP != nil && isTrustedProxyIP(remoteIP) {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			for _, part := range strings.Split(xff, ",") {
-				cand := strings.TrimSpace(part)
-				if parsed := net.ParseIP(cand); parsed != nil {
-					return parsed.String()
-				}
+			if ip, ok := rightmostUntrustedForwardedFor(xff); ok {
+				return ip
 			}
 		}
 		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {

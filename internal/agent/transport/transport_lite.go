@@ -111,7 +111,7 @@ func (c *Client) sendBody(ctx context.Context, ts int64) (*protocol.UpdateProbes
 	if err != nil {
 		return nil, err
 	}
-	if !strings.Contains(statusLine, " 200 ") {
+	if !isHTTP200StatusLine(statusLine) {
 		return nil, errors.New("server returned non-200 status: " + strings.TrimSpace(statusLine))
 	}
 	for {
@@ -125,6 +125,15 @@ func (c *Client) sendBody(ctx context.Context, ts int64) (*protocol.UpdateProbes
 		return upd, nil
 	}
 	return nil, nil
+}
+
+func isHTTP200StatusLine(line string) bool {
+	fields := strings.Fields(line)
+	if len(fields) < 2 || !strings.HasPrefix(fields[0], "HTTP/") {
+		return false
+	}
+	code, err := strconv.Atoi(fields[1])
+	return err == nil && code == 200
 }
 
 func (c *Client) encodeProbeEnvelope(ts int64, results []protocol.ProbeResultItem) {
