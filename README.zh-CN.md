@@ -18,7 +18,7 @@
 
 ---
 
-> **项目状态：** M0–M2 与 v0.2 深度观测功能（容器 / S.M.A.R.T. 遥测、探测、告警、实时流、只读 API Key）**已实现**。当前处于 M3 发布收尾阶段，准备发布 **`v0.1.0`**：文档校准、最小权限安装脚本、压力与恢复验收记录以及首个正式版本发布。
+> **项目状态：** M0–M2 与 v0.2 深度观测功能（容器 / S.M.A.R.T. 遥测、探测、告警、实时流、只读 API Key）**已实现**，且 **`v0.1.0` 正式发布**（[Release notes](https://github.com/yourwayai/Pit-Viper/releases/tag/v0.1.0)）：多架构二进制与容器镜像、最小权限安装脚本、在线备份恢复演练与 50 节点冒烟压测均已验收；72h / 7 天长时间运行在 M3 清单中持续跟踪。
 
 **Pit-Viper** 是一款开源、轻量、可自托管的服务器与容器观测平台，基于纯 Go（`CGO_ENABLED=0`）与嵌入式 SQLite（WAL 模式）构建。
 
@@ -200,7 +200,7 @@ docker compose -f deploy/docker/docker-compose.server.yml up -d
 # 1. 创建无登录权限的独立系统用户
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin pit-viper-agent
 
-# 2. 下载静态二进制（v0.1.0 正式发布后建议对照 checksums.txt 校验 SHA256）
+# 2. 下载静态二进制（下载后请对照 Release 页面的 checksums.txt 校验 SHA256）
 curl -fsSLO https://github.com/yourwayai/Pit-Viper/releases/latest/download/pit-viper-agent-lite_linux_amd64.tar.gz
 tar -xzf pit-viper-agent-lite_linux_amd64.tar.gz
 sudo install -m 0755 pit-viper-agent-lite /usr/local/bin/pit-viper-agent
@@ -299,7 +299,7 @@ make check-readonly
 - **M0（工程基座与门禁）：** Monorepo 目录骨架、只读协议与 HMAC/Nonce 鉴权、SQLite 建表 DDL、CI 只读与体积门禁、GoReleaser v2 配置。
 - **M1（核心闭环与极简探针）：** `pit-viper-agent-lite` Linux `/proc` 解析、WS/POST 双栈传输、单写协程 SQLite WAL 引擎、1s SSE 实时流、抗重启月流量账期统计。
 - **M2（深度观测与告警）：** Docker/Podman `one-shot` 容器趋势、防唤醒 S.M.A.R.T.、ICMP/TCP/HTTP/TLS 探测、Webhook/Telegram 告警、脱敏公开状态页 UI。
-- **M3（`v0.1.0` 开源首发）：** 50–100 节点压测基准报告、一键最小权限安装脚本、多架构二进制与容器镜像发布。
+- **M3（`v0.1.0` 开源首发）：** 50–100 节点压测基准报告、一键最小权限安装脚本、多架构二进制与容器镜像发布。**已发布** — 见 [v0.1.0 Release notes](https://github.com/yourwayai/Pit-Viper/releases/tag/v0.1.0)。
 
 ---
 

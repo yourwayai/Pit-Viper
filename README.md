@@ -18,7 +18,7 @@
 
 ---
 
-> **Project Status:** M0–M2 and the v0.2 deep-observability features (container/S.M.A.R.T. telemetry, probes, alerts, live stream, read-only API keys) are **implemented**. M3 release hardening is in progress toward **`v0.1.0`**: documentation calibration, minimal-privilege install scripts, stress/restore acceptance runs and the first tagged release.
+> **Project Status:** M0–M2 and the v0.2 deep-observability features (container/S.M.A.R.T. telemetry, probes, alerts, live stream, read-only API keys) are **implemented** and **`v0.1.0` has been released** ([Release notes](https://github.com/yourwayai/Pit-Viper/releases/tag/v0.1.0)): multi-arch binaries and container images, minimal-privilege install scripts, verified restore drill and 50-node smoke benchmark. Long-running 72h / 7-day soak runs are tracked in the M3 checklist.
 
 **Pit-Viper** is an open-source, lightweight, self-hosted server and container monitoring platform written in pure Go (`CGO_ENABLED=0`) with embedded SQLite (WAL).
 
@@ -200,7 +200,7 @@ For low-memory VPS instances, run the static binary directly under `systemd`—d
 # 1. Create an unprivileged system user
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin pit-viper-agent
 
-# 2. Download the static binary (verify SHA256 against checksums.txt once v0.1.0 is released)
+# 2. Download the static binary (verify SHA256 against checksums.txt — see the v0.1.0 release assets)
 curl -fsSLO https://github.com/yourwayai/Pit-Viper/releases/latest/download/pit-viper-agent-lite_linux_amd64.tar.gz
 tar -xzf pit-viper-agent-lite_linux_amd64.tar.gz
 sudo install -m 0755 pit-viper-agent-lite /usr/local/bin/pit-viper-agent
@@ -299,7 +299,7 @@ Repository layout:
 - **M0 (Foundation & Gates):** Monorepo layout, read-only protocol & HMAC/nonce auth, SQLite schema DDL, CI read-only/size gates, GoReleaser v2 config.
 - **M1 (Core Loop & Lite Agent):** `pit-viper-agent-lite` Linux `/proc` parsers, WS/POST dual-stack transport, single-writer SQLite WAL engine, 1s SSE live stream, reboot-safe monthly traffic billing.
 - **M2 (Deep Observability & Alerts):** Docker/Podman `one-shot` stats, standby-safe S.M.A.R.T., ICMP/TCP/HTTP/TLS probes, Webhook/Telegram alerts, sanitized public status UI.
-- **M3 (`v0.1.0` Release):** Stress benchmarks (50–100 nodes), install scripts, and initial multi-arch binary/container release.
+- **M3 (`v0.1.0` Release):** Stress benchmarks (50–100 nodes), install scripts, and initial multi-arch binary/container release. **Released** — see the [v0.1.0 release notes](https://github.com/yourwayai/Pit-Viper/releases/tag/v0.1.0).
 
 ---
 
