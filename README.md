@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/yourwayai/Pit-Viper/actions/workflows/ci.yml/badge.svg)](https://github.com/yourwayai/Pit-Viper/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8.svg)](go.mod)
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8.svg)](go.mod)
 [![Agent: Read-Only by Default](https://img.shields.io/badge/Agent-Read--Only%20by%20Default-2ea44f.svg)](#non-goals--security-manifesto)
 [![Build: Static](https://img.shields.io/badge/Build-CGO__ENABLED%3D0-informational.svg)](.goreleaser.yaml)
 
@@ -18,7 +18,7 @@
 
 ---
 
-> **Project Status:** Pit-Viper is currently in **M0–M1 active development**. The monorepo skeleton, read-only wire protocol & HMAC/nonce authentication, `embed.FS` packaging, deployment manifests, and CI/CD security & size gates are in place; full collectors, SQLite WAL batch ingestion, and the Web UI are being built out toward `v0.1.0`.
+> **Project Status:** M0–M2 and the v0.2 deep-observability features (container/S.M.A.R.T. telemetry, probes, alerts, live stream, read-only API keys) are **implemented**. M3 release hardening is in progress toward **`v0.1.0`**: documentation calibration, minimal-privilege install scripts, stress/restore acceptance runs and the first tagged release.
 
 **Pit-Viper** is an open-source, lightweight, self-hosted server and container monitoring platform written in pure Go (`CGO_ENABLED=0`) with embedded SQLite (WAL).
 
@@ -99,6 +99,63 @@ Pit-Viper bridges the gap between pure homelab monitors and traditional VPS prob
 
 ---
 
+## Configuration Reference
+
+### Server (`pit-viper-server`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `PITVIPER_LISTEN` | `127.0.0.1:8080` | HTTP listen address. One port serves the Web UI, Admin API, Public Status Page and agent ingest. |
+| `PITVIPER_DATA_DIR` | `./data` | Directory for `pit-viper.db` (+ WAL/SHM) and `.master_key`. Must be on a local disk; NFS/SMB/CIFS mounts are rejected at startup. |
+| `PITVIPER_ADMIN_PASSWORD` | _(generated per start)_ | Admin login password. If unset, a random password is generated on each start and printed to the log. |
+| `PITVIPER_MASTER_KEY` | _(generated to `data/.master_key`)_ | 64 hex-char AES-256-GCM key used to encrypt node secrets and alert-channel credentials. |
+
+### Agent (`pit-viper-agent` / `pit-viper-agent-lite`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `PITVIPER_SERVER_URL` | _(required)_ | Base URL of the server, e.g. `https://monitor.example.com`. |
+| `PITVIPER_NODE_ID` | _(required)_ | Node ID generated when creating the node in the admin UI. |
+| `PITVIPER_AGENT_SECRET` | _(required)_ | Per-node HMAC secret (returned once at creation or secret rotation). |
+| `PITVIPER_REPORT_INTERVAL_SEC` | `30` | Metric report interval in seconds (values below `5` are ignored). |
+| `PITVIPER_CONTAINER_PROXY_URL` | _(disabled)_ | Standard agent only: read-only Docker/Podman socket proxy URL, e.g. `http://docker-socket-proxy:2375`. |
+| `PITVIPER_SMART_DEVICES` | _(disabled)_ | Standard agent only: comma/space-separated devices for `smartctl -n standby`, e.g. `/dev/sda,/dev/nvme0`. Only `/dev/...` paths are accepted. |
+
+If the three required agent variables are unset, the agent logs a warning and runs in local dry-run sampling mode without sending data.
+
+---
+
+## Read-Only API Keys & Live Stream
+
+- Admins can create and revoke `Bearer pv_ro_*` API keys via the UI or `GET/POST /api/v1/admin/api-keys` and `DELETE /api/v1/admin/api-keys/{id}`. The plaintext token is returned **only once**; the server stores only its SHA-256 hash.
+- Read-only endpoints (no write operations, no secret access):
+  - `GET /api/v1/ro/nodes` — node list with latest metrics.
+  - `GET /api/v1/ro/nodes/{id}/metrics?from=&to=&span=auto|l0|l1|l2` — history query; `auto` stitches 48h of L0 (30s), 30d of L1 (15m) and 365d of L2 (1d); maximum range is 365 days.
+- **Live stream:** opening a node detail view opens `GET /api/v1/admin/nodes/{id}/stream` (admin session, SSE, 1s frames). The server sends a `set_stream` downlink command over the agent's authenticated `GET /agent/ws` channel, relays samples in memory with **zero extra database writes**, and stops automatically when the page closes or the TTL expires.
+
+---
+
+## Probes, Alerts & Backup
+
+- **Network & certificate probes** (`/api/v1/admin/probes`): `icmp`, `tcp`, `http`, `https` per node, hard-capped at **32 probes per node**, minimum interval **15s**, timeout up to 30s (default 5s). HTTPS probes record certificate expiry days for alerting.
+- **Alert rules** (`/api/v1/admin/alerts/rules`): metrics `offline`, `cpu`, `mem`, `disk`, `traffic_quota_pct`, `smart_unhealthy`, `tls_expire_days`, `probe_down`, with debounce `duration_sec` and `cooldown_sec`; recovery notifications are sent automatically.
+- **Notification channels** (`/api/v1/admin/alerts/channels`): `webhook` and `telegram` only. Credentials are AES-256-GCM encrypted at rest, masked in API responses, and can be tested with `POST /api/v1/admin/alerts/channels/{id}/test`.
+- **Online backup:** `POST /api/v1/admin/system/backup` (or the "Backup DB" button) runs `VACUUM INTO` into a temporary file, streams it as `pit-viper-backup-<UTC>.db`, and removes the temporary file afterwards.
+- **Restore:** stop the server, keep a copy of the current `pit-viper.db`, replace it with the backup, remove stale `pit-viper.db-wal` / `pit-viper.db-shm`, verify with `sqlite3 pit-viper.db "PRAGMA integrity_check;"` (expects `ok`), then start the server and confirm nodes, metrics, probes and alerts in the UI.
+
+---
+
+## Security Boundaries & Hardening
+
+- **Admin sessions:** `HttpOnly`, `SameSite=Lax` cookie, `Secure` automatically when served over HTTPS or `X-Forwarded-Proto: https`; mutating requests require the `X-CSRF-Token` header and a same-origin `Origin`/`Referer`.
+- **Rate limits:** login and public status endpoints are rate-limited per client IP (10/min and 60/min defaults, returning `429` with `Retry-After`); the public status response is cached for 5s. `X-Forwarded-For` / `X-Real-IP` are only honored when the direct peer is loopback/private, and the right-most untrusted address is used.
+- **Response headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, a strict `Content-Security-Policy`, plus `Strict-Transport-Security` on HTTPS requests.
+- **Public status page:** opt-in per node, served only from the whitelisted `PublicNodeView` DTO (no IDs, IPs, hostnames, CPU model, OS/kernel, container names, raw probe targets or absolute traffic bytes).
+- **Agent boundary:** CI static read-only scan, zero inbound ports, HMAC-SHA256 + 60s clock window + 120s nonce replay protection on every `/agent/*` call, and only three read-only downlink commands (`ping`, `set_stream`, `update_probes`).
+- **Docker socket:** never bind-mount `/var/run/docker.sock` into the agent; use the bundled read-only socket proxy (`POST=0`, `EXEC=0`, `CONTAINERS=1`) on an `internal: true` network.
+
+---
+
 ## Non-Goals & Security Manifesto
 
 To keep the attack surface minimal and prevent Pit-Viper from ever being classified or abused as a Remote Monitoring & Management (RMM) / C2 tool, the following are **permanent Non-Goals** (PRs adding them will not be accepted):
@@ -121,10 +178,19 @@ To keep the attack surface minimal and prevent Pit-Viper from ever being classif
 Using the official hardened Compose manifest ([deploy/docker/docker-compose.server.yml](deploy/docker/docker-compose.server.yml)):
 
 ```bash
+# Create local secrets next to the manifest (deploy/docker/.env is git-ignored)
+cat > deploy/docker/.env <<'EOF'
+PITVIPER_ADMIN_PASSWORD=replace-with-a-long-random-password
+PITVIPER_MASTER_KEY=replace-with-64-hex-chars-from-openssl-rand-hex-32
+EOF
+
 docker compose -f deploy/docker/docker-compose.server.yml up -d
 ```
 
-The container runs as non-root `65532:65532` on `gcr.io/distroless/static-debian13:nonroot` with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and binds only `127.0.0.1:8080` for reverse-proxying via Nginx or Caddy.
+- `PITVIPER_ADMIN_PASSWORD` is required for a stable login: if it is unset, the server generates a random password on every start and logs it once, so a container restart locks out the previous password.
+- `PITVIPER_MASTER_KEY` (64 hex chars / 32 bytes) encrypts node secrets and alert-channel credentials. If omitted, the server creates `data/.master_key` (0600) on first start; back that file up or the encrypted secrets become unrecoverable.
+- The container runs as non-root `65532:65532` on `gcr.io/distroless/static-debian13:nonroot` with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and binds only `127.0.0.1:8080` for reverse-proxying via Nginx or Caddy. It also ships a built-in Compose `healthcheck` (`pit-viper-server -healthcheck`, which probes `GET /healthz`).
+- Image tags are pinned via `PITVIPER_VERSION` (default `0.1.0`); set it in `deploy/docker/.env` when upgrading.
 
 ### 2. Deploy Lite Agent on a 256 MB Starter VPS (`systemd`)
 
@@ -168,20 +234,46 @@ export PITVIPER_AGENT_SECRET=replace_with_generated_secret
 docker compose -f deploy/docker/docker-compose.agent.yml up -d
 ```
 
+The standard agent image is pinned through `PITVIPER_VERSION` (default `0.1.0`) and the bundled socket proxy is pinned to `lscr.io/linuxserver/socket-proxy:3.4.9`; override `PITVIPER_VERSION` in the environment or an `.env` file when upgrading.
+
 For optional S.M.A.R.T. disk health on bare-metal Linux hosts, apply the minimal-privilege drop-in ([deploy/systemd/pit-viper-agent-smart.conf](deploy/systemd/pit-viper-agent-smart.conf)) with explicit read-only `DeviceAllow=` entries instead of running as `root`.
+
+### 4. Automated Install Scripts (install / rollback / uninstall)
+
+Instead of the manual steps above you can run the hardened installers from a repository checkout. They create the dedicated system user, write `/etc/pit-viper/*.env` with `0640` permissions, install the hardened systemd unit, verify the release archive against `checksums.txt` **before** installing anything, and keep the previous binary as `*.bak` for rollback:
+
+```bash
+# Central server (generates admin password and master key on first install if not provided)
+sudo bash scripts/install-server.sh
+
+# Agent (standard flavor; use PITVIPER_AGENT_FLAVOR=lite for 256 MB VPS)
+PITVIPER_SERVER_URL=https://monitor.example.com \
+PITVIPER_NODE_ID=node_xxxxxxxx \
+PITVIPER_AGENT_SECRET=replace_with_generated_secret \
+sudo -E bash scripts/install-agent.sh
+
+# Roll back to the previous binary, or uninstall (keeps data and config)
+sudo bash scripts/install-server.sh rollback
+sudo bash scripts/install-agent.sh uninstall
+```
+
+Supported overrides: `PITVIPER_VERSION` (default `0.1.0`), `PITVIPER_BASE_URL` (mirror), `PITVIPER_AGENT_FLAVOR` (`standard`/`lite`), `PITVIPER_LISTEN`, `PITVIPER_DATA_DIR`, `PITVIPER_ADMIN_PASSWORD`, `PITVIPER_MASTER_KEY`. Non-HTTPS download URLs are rejected unless `PITVIPER_ALLOW_INSECURE_DOWNLOAD=1` is explicitly set for a local test mirror.
 
 ---
 
 ## Development & Quality Gates
 
-Requires **Go 1.24+** and **Node.js 22+**:
+Requires **Go 1.26+** and **Node.js 22+**:
 
 ```bash
 # Build placeholder web assets & all three static Go binaries (CGO_ENABLED=0)
 make build
 
-# Run unit tests with race detector
+# Run unit tests with race detector (default build + lite-tagged agent packages)
 make test
+
+# Run only the lite-tagged agent/protocol tests
+make test-lite
 
 # Run the agent read-only boundary & DCE static scan
 make check-readonly
@@ -206,7 +298,7 @@ Repository layout:
 
 - **M0 (Foundation & Gates):** Monorepo layout, read-only protocol & HMAC/nonce auth, SQLite schema DDL, CI read-only/size gates, GoReleaser v2 config.
 - **M1 (Core Loop & Lite Agent):** `pit-viper-agent-lite` Linux `/proc` parsers, WS/POST dual-stack transport, single-writer SQLite WAL engine, 1s SSE live stream, reboot-safe monthly traffic billing.
-- **M2 (Deep Observability & Alerts):** Docker/Podman `one-shot` stats, standby-safe S.M.A.R.T., ICMP/TCP/HTTP/TLS probes, Webhook/Telegram/Email alerts, sanitized public status UI.
+- **M2 (Deep Observability & Alerts):** Docker/Podman `one-shot` stats, standby-safe S.M.A.R.T., ICMP/TCP/HTTP/TLS probes, Webhook/Telegram alerts, sanitized public status UI.
 - **M3 (`v0.1.0` Release):** Stress benchmarks (50–100 nodes), install scripts, and initial multi-arch binary/container release.
 
 ---
