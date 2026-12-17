@@ -1,6 +1,6 @@
 services:
   pit-viper-server:
-    image: ghcr.io/yourwayai/pit-viper-server:latest
+    image: ghcr.io/yourwayai/pit-viper-server:${PITVIPER_VERSION:-0.1.0}
     container_name: pit-viper-server
     restart: unless-stopped
     user: "65532:65532"
@@ -16,6 +16,18 @@ services:
     environment:
       - PITVIPER_LISTEN=:8080
       - PITVIPER_DATA_DIR=/var/lib/pit-viper
+      # Required for a stable admin login: if unset, the server generates a new
+      # random password on every restart. Put both values in deploy/docker/.env.
+      - PITVIPER_ADMIN_PASSWORD=${PITVIPER_ADMIN_PASSWORD:?set PITVIPER_ADMIN_PASSWORD in deploy/docker/.env}
+      # Optional: 64 hex chars (openssl rand -hex 32). When empty the server
+      # creates /var/lib/pit-viper/.master_key on first start.
+      - PITVIPER_MASTER_KEY=${PITVIPER_MASTER_KEY:-}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/pit-viper-server", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     volumes:
       # Always mount on local disk; never place SQLite WAL files on NFS/SMB.
       - pit_viper_data:/var/lib/pit-viper

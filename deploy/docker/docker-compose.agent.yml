@@ -1,6 +1,6 @@
 services:
   docker-socket-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: lscr.io/linuxserver/socket-proxy:3.4.9
     container_name: pit-viper-socket-proxy
     restart: unless-stopped
     read_only: true
@@ -25,7 +25,7 @@ services:
       - socket_internal
 
   pit-viper-agent:
-    image: ghcr.io/yourwayai/pit-viper-agent:latest
+    image: ghcr.io/yourwayai/pit-viper-agent:${PITVIPER_VERSION:-0.1.0}
     container_name: pit-viper-agent
     restart: unless-stopped
     depends_on:
