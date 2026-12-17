@@ -70,9 +70,9 @@ func parseCPULine(fields []string) (CPUTimes, bool) {
 	}
 	return CPUTimes{
 		Total:  total,
-		User:   vals[0] + vals[1], // user + nice
+		User:   vals[0] + vals[1],           // user + nice
 		System: vals[2] + vals[5] + vals[6], // system + irq + softirq
-		Idle:   vals[3] + vals[4], // idle + iowait
+		Idle:   vals[3] + vals[4],           // idle + iowait
 		IOwait: vals[4],
 		Steal:  vals[7],
 	}, true

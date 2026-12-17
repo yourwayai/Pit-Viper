@@ -39,3 +39,6 @@ data/
 .vscode/
 *.swp
 *.swo
+
+# WorkBuddy workspace reports & memory (local only)
+.workbuddy-ai/

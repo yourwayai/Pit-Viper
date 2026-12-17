@@ -49,6 +49,9 @@ jobs:
       - name: Run Unit & Integration Tests with Race Detector
         run: go test -race -count=1 -v ./...
 
+      - name: Run Lite Agent Tests with Race Detector
+        run: go test -race -tags lite,netgo -count=1 -v ./internal/agent/... ./internal/protocol/...
+
       - name: Verify Static Server & Standard Agent Compilation
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/pit-viper-server ./cmd/server
@@ -80,10 +83,19 @@ jobs:
           npm ci
           npm run build
 
+      - name: Check gofmt
+        run: |
+          UNFORMATTED="$(gofmt -l .)"
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::the following files are not gofmt-formatted:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          version: v2.16.0
 
   agent-gates:
     name: Agent Read-Only & Size Gate

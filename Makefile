@@ -1,5 +1,5 @@
 SHELL := /usr/bin/env bash
-.PHONY: all build build-web build-server build-agent build-agent-lite test check-readonly snapshot clean
+.PHONY: all build build-web build-server build-agent build-agent-lite test test-lite check-readonly snapshot clean
 
 VERSION ?= dev
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -27,6 +27,10 @@ build: build-server build-agent build-agent-lite
 
 test:
 	go test -race -count=1 ./...
+	$(MAKE) test-lite
+
+test-lite:
+	go test -race -tags lite,netgo -count=1 ./internal/agent/... ./internal/protocol/...
 
 check-readonly:
 	bash scripts/check-agent-readonly.sh
