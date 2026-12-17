@@ -57,6 +57,9 @@ ExecStart=${BIN_PATH}
 Restart=always
 RestartSec=5s
 
+# Files created by the service are private to its group
+UMask=0077
+
 # Resource guardrails for 256 MB starter VPS
 MemoryHigh=12M
 MemoryMax=20M
@@ -66,6 +69,7 @@ OOMScoreAdjust=500
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+ProtectProc=invisible
 PrivateTmp=yes
 PrivateDevices=yes
 CapabilityBoundingSet=
@@ -102,6 +106,11 @@ cmd_install() {
     *) die "PITVIPER_AGENT_FLAVOR must be 'standard' or 'lite', got '${FLAVOR}'" ;;
   esac
 
+  # Fail fast before downloading when a fresh agent.env would be incomplete.
+  if [ ! -f "$ENV_FILE" ] && { [ -z "${PITVIPER_SERVER_URL:-}" ] || [ -z "${PITVIPER_NODE_ID:-}" ] || [ -z "${PITVIPER_AGENT_SECRET:-}" ]; }; then
+    die "PITVIPER_SERVER_URL, PITVIPER_NODE_ID and PITVIPER_AGENT_SECRET are required to create ${ENV_FILE}"
+  fi
+
   local workdir
   workdir="$(mktemp -d)"
   # shellcheck disable=SC2064
@@ -124,9 +133,6 @@ cmd_install() {
     log "keeping existing ${ENV_FILE}"
   else
     local server_url="${PITVIPER_SERVER_URL:-}" node_id="${PITVIPER_NODE_ID:-}" agent_secret="${PITVIPER_AGENT_SECRET:-}"
-    if [ -z "$server_url" ] || [ -z "$node_id" ] || [ -z "$agent_secret" ]; then
-      die "PITVIPER_SERVER_URL, PITVIPER_NODE_ID and PITVIPER_AGENT_SECRET are required to create ${ENV_FILE}"
-    fi
     {
       printf 'PITVIPER_SERVER_URL=%s\n' "$server_url"
       printf 'PITVIPER_NODE_ID=%s\n' "$node_id"
@@ -148,7 +154,7 @@ cmd_install() {
   service_action stop "$SERVICE_NAME" 2>/dev/null || true
   install_binary_with_backup "$extracted" "$BIN_PATH"
   write_unit
-  service_action daemon-reload "$SERVICE_NAME"
+  service_action daemon-reload
   service_action enable --now "$SERVICE_NAME"
 
   log "pit-viper-agent (${FLAVOR}) v${VERSION} installed"
@@ -171,7 +177,7 @@ cmd_uninstall() {
   require_root
   service_action disable --now "$SERVICE_NAME" 2>/dev/null || true
   rm -f "$UNIT_PATH"
-  service_action daemon-reload "$SERVICE_NAME"
+  service_action daemon-reload
   rm -f "$BIN_PATH" "${BIN_PATH}.bak"
   log "removed ${SERVICE_NAME} unit and binary"
   log "preserved config: ${ENV_FILE}"

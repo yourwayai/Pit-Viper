@@ -53,9 +53,13 @@ ExecStart=${BIN_PATH}
 Restart=always
 RestartSec=5s
 
+# Files created by the service are private to its group
+UMask=0077
+
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+ProtectProc=invisible
 PrivateTmp=yes
 PrivateDevices=yes
 ReadWritePaths=${DATA_DIR}
@@ -122,7 +126,7 @@ EOF
   service_action stop "$SERVICE_NAME" 2>/dev/null || true
   install_binary_with_backup "$extracted" "$BIN_PATH"
   write_unit
-  service_action daemon-reload "$SERVICE_NAME"
+  service_action daemon-reload
   service_action enable --now "$SERVICE_NAME"
 
   log "pit-viper-server v${VERSION} installed"
@@ -148,7 +152,7 @@ cmd_uninstall() {
   require_root
   service_action disable --now "$SERVICE_NAME" 2>/dev/null || true
   rm -f "$UNIT_PATH"
-  service_action daemon-reload "$SERVICE_NAME" || true
+  service_action daemon-reload || true
   rm -f "$BIN_PATH" "${BIN_PATH}.bak"
   log "removed ${SERVICE_NAME} unit and binary"
   log "preserved data: ${DATA_DIR} (contains the database and master key)"

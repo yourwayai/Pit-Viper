@@ -124,19 +124,17 @@ write_env_file() {
 }
 
 service_action() {
-  # service_action ACTION UNIT  (no-op when PITVIPER_NO_SYSTEMD=1 or systemctl is absent)
-  local action="$1" unit="$2"
+  # service_action ACTION [ARGS...]  (no-op when PITVIPER_NO_SYSTEMD=1 or systemctl is absent)
+  # Example: service_action enable --now pit-viper-server
+  local action="$1"
+  shift
   if [ "${PITVIPER_NO_SYSTEMD:-0}" = "1" ]; then
-    log "PITVIPER_NO_SYSTEMD=1; skipping systemctl ${action} ${unit}"
+    log "PITVIPER_NO_SYSTEMD=1; skipping systemctl ${action} $*"
     return 0
   fi
   if ! command -v systemctl >/dev/null 2>&1; then
-    warn "systemctl not found; skipping systemctl ${action} ${unit}"
+    warn "systemctl not found; skipping systemctl ${action} $*"
     return 0
   fi
-  if [ "$action" = "daemon-reload" ]; then
-    systemctl daemon-reload
-  else
-    systemctl "$action" "$unit"
-  fi
+  systemctl "$action" "$@"
 }
