@@ -1,8 +1,15 @@
 # syntax=docker/dockerfile:1
 
+# Pre-create the data directory owned by the non-root runtime user. Docker copies
+# this directory (and its ownership) into a fresh named volume on first start,
+# which lets the read-only container write its SQLite database.
+FROM busybox:1.37 AS datadir
+RUN mkdir -p /var/lib/pit-viper && touch /var/lib/pit-viper/.keep
+
 FROM gcr.io/distroless/static-debian13:nonroot
 
 ARG TARGETPLATFORM
+COPY --from=datadir --chown=65532:65532 /var/lib/pit-viper /var/lib/pit-viper
 COPY ${TARGETPLATFORM}/pit-viper-server /usr/local/bin/pit-viper-server
 
 USER 65532:65532
