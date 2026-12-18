@@ -200,8 +200,10 @@ docker compose -f deploy/docker/docker-compose.server.yml up -d
 # 1. 创建无登录权限的独立系统用户
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin pit-viper-agent
 
-# 2. 下载静态二进制（下载后请对照 Release 页面的 checksums.txt 校验 SHA256）
+# 2. 下载静态二进制并用发布页 checksums.txt 校验 SHA256
 curl -fsSLO https://github.com/yourwayai/Pit-Viper/releases/latest/download/pit-viper-agent-lite_linux_amd64.tar.gz
+curl -fsSLO https://github.com/yourwayai/Pit-Viper/releases/latest/download/checksums.txt
+grep 'pit-viper-agent-lite_linux_amd64.tar.gz' checksums.txt | sha256sum -c -
 tar -xzf pit-viper-agent-lite_linux_amd64.tar.gz
 sudo install -m 0755 pit-viper-agent-lite /usr/local/bin/pit-viper-agent
 
@@ -232,6 +234,18 @@ export PITVIPER_SERVER_URL=https://monitor.example.com
 export PITVIPER_NODE_ID=node_xxxxxxxx
 export PITVIPER_AGENT_SECRET=replace_with_generated_secret
 docker compose -f deploy/docker/docker-compose.agent.yml up -d
+```
+
+也可以把这三个变量写进 env 文件，通过 `--env-file` 传入（文件含凭据，请保持 `0600` 权限）：
+
+```bash
+cat > agent.env <<'EOF'
+PITVIPER_SERVER_URL=https://monitor.example.com
+PITVIPER_NODE_ID=node_xxxxxxxx
+PITVIPER_AGENT_SECRET=replace_with_generated_secret
+EOF
+chmod 0600 agent.env
+docker compose -f deploy/docker/docker-compose.agent.yml --env-file agent.env up -d
 ```
 
 标准探针镜像版本通过 `PITVIPER_VERSION` 固定（默认 `0.1.0`），内置 socket proxy 固定为 `lscr.io/linuxserver/socket-proxy:3.4.9`；升级时在环境变量或 `.env` 中覆盖 `PITVIPER_VERSION`。

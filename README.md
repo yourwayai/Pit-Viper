@@ -200,8 +200,10 @@ For low-memory VPS instances, run the static binary directly under `systemd`—d
 # 1. Create an unprivileged system user
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin pit-viper-agent
 
-# 2. Download the static binary (verify SHA256 against checksums.txt — see the v0.1.0 release assets)
+# 2. Download the static binary and verify it against the release checksums
 curl -fsSLO https://github.com/yourwayai/Pit-Viper/releases/latest/download/pit-viper-agent-lite_linux_amd64.tar.gz
+curl -fsSLO https://github.com/yourwayai/Pit-Viper/releases/latest/download/checksums.txt
+grep 'pit-viper-agent-lite_linux_amd64.tar.gz' checksums.txt | sha256sum -c -
 tar -xzf pit-viper-agent-lite_linux_amd64.tar.gz
 sudo install -m 0755 pit-viper-agent-lite /usr/local/bin/pit-viper-agent
 
@@ -232,6 +234,18 @@ export PITVIPER_SERVER_URL=https://monitor.example.com
 export PITVIPER_NODE_ID=node_xxxxxxxx
 export PITVIPER_AGENT_SECRET=replace_with_generated_secret
 docker compose -f deploy/docker/docker-compose.agent.yml up -d
+```
+
+Alternatively, put the same three variables in an env file and pass it with `--env-file` (the file contains credentials, so keep it `0600`):
+
+```bash
+cat > agent.env <<'EOF'
+PITVIPER_SERVER_URL=https://monitor.example.com
+PITVIPER_NODE_ID=node_xxxxxxxx
+PITVIPER_AGENT_SECRET=replace_with_generated_secret
+EOF
+chmod 0600 agent.env
+docker compose -f deploy/docker/docker-compose.agent.yml --env-file agent.env up -d
 ```
 
 The standard agent image is pinned through `PITVIPER_VERSION` (default `0.1.0`) and the bundled socket proxy is pinned to `lscr.io/linuxserver/socket-proxy:3.4.9`; override `PITVIPER_VERSION` in the environment or an `.env` file when upgrading.
